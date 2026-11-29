@@ -66,10 +66,8 @@ if "%ACTION%"=="bg" goto :do_bg
 echo [start] Starting bot in the foreground ^(Ctrl-C to stop^)...
 "%NODE_BIN%" --no-deprecation index.js
 set "EXIT_CODE=!errorlevel!"
-if not "!EXIT_CODE!"=="0" (
-  echo [start] Bot exited with code !EXIT_CODE!.
-  call :maybe_pause
-)
+if not "!EXIT_CODE!"=="0" echo [start] Bot exited with code !EXIT_CODE!.
+call :maybe_pause
 exit /b !EXIT_CODE!
 
 REM ------------------------------------------------------------
@@ -139,6 +137,7 @@ REM  --restart
 REM ------------------------------------------------------------
 :do_restart
 call :do_stop
+if errorlevel 1 exit /b 1
 call :resolve_node
 if errorlevel 1 goto :no_node
 goto :do_bg
