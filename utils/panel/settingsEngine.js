@@ -1326,21 +1326,43 @@ function renderCategory(guild, category, token) {
  * throws InteractionNotReplied on a fresh, un-deferred interaction -> Discord
  * times out with "did not respond"). Slash-command interactions use editReply.
  *
+ * Once the interaction was deferred (see deferAck) the only legal follow-up is
+ * editReply — update() would answer 40060 "already acknowledged".
+ *
  * @param {any} interaction
  * @param {any} payload
  * @returns {Promise<void>}
  */
 async function safeAck(interaction, payload) {
   try {
-    if (interaction.isModalSubmit && interaction.isModalSubmit()) {
-      await interaction.update(payload);
-    } else if (interaction.isMessageComponent && interaction.isMessageComponent()) {
+    if (interaction.deferred || interaction.replied) {
+      await interaction.editReply(payload);
+    } else if (interaction.isMessageComponent?.() || interaction.isModalSubmit?.()) {
       await interaction.update(payload);
     } else {
       await interaction.editReply(payload);
     }
   } catch (e) {
     console.error('[setup] ack failed:', e && /** @type {any} */ (e).message);
+  }
+}
+
+/**
+ * Acknowledge a component/modal interaction before doing the work.
+ *
+ * Discord invalidates the interaction token 3 seconds after it was created, and
+ * a settings write (settingsManager.save() rewrites the whole settings file) can
+ * outlive that on a slow or antivirus/cloud-synced disk — the late update() then
+ * fails with 10062 "Unknown interaction" and the panel appears to do nothing.
+ * deferUpdate() buys 15 minutes; safeAck() renders through editReply afterwards.
+ *
+ * @param {any} interaction
+ * @returns {Promise<void>}
+ */
+async function deferAck(interaction) {
+  if (!interaction || interaction.deferred || interaction.replied) return;
+  if (interaction.isMessageComponent?.() || interaction.isModalSubmit?.()) {
+    await interaction.deferUpdate().catch(() => {});
   }
 }
 
@@ -1352,6 +1374,8 @@ async function safeAck(interaction, payload) {
  * @returns {Promise<boolean>}
  */
 async function saveSetting(interaction, category, key, value) {
+  // Ack first: the write below is the slow part and must not own the 3s window.
+  await deferAck(interaction);
   const catId = CATEGORY_IDS.find((c) => encC(c) === encC(category)) || category;
   const list = SETTINGS[catId] || [];
   const s = list.find((x) => x.key === key);
@@ -1376,7 +1400,14 @@ async function saveSetting(interaction, category, key, value) {
         await settingsManager.set(g, s.key, v);
       });
     const guild = /** @type {any} */ (interaction.guild);
+    const writeStartedAt = Date.now();
     await write(guildId, value, guild);
+    const writeMs = Date.now() - writeStartedAt;
+    // The interaction is already deferred, so a slow write is no longer fatal —
+    // but log it: seconds here mean a slow/cloud-synced data/ dir.
+    if (writeMs > 1500) {
+      console.warn(`[setup] slow write: ${catId}/${key} took ${writeMs} ms`);
+    }
 
     // Welcome / leave: sync welcomeChannel/leaveChannel to welcomeMessageManager.
     if (key === 'welcomeChannel' || key === 'leaveChannel') {
@@ -1524,9 +1555,10 @@ async function categoryLoop(interaction, categoryId, token, options = {}) {
       continue;
     }
     if (kind === 'reset-confirm') {
-      settingsManager.reset(String(interaction.guildId));
+      await collected.deferUpdate().catch(() => {});
+      await settingsManager.reset(String(interaction.guildId));
       await collected
-        .update({
+        .editReply({
           embeds: [
             new EmbedBuilder()
               .setColor(Colors.Green)
@@ -1609,18 +1641,19 @@ async function categoryLoop(interaction, categoryId, token, options = {}) {
         continue;
       }
       try {
+        // Ack before the manager write so a slow data/ write cannot expire the
+        // modal token (10062 "Unknown interaction").
+        await modalSubmit.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => {});
         await customCommandManager.addCommand(String(interaction.guildId), name, response);
         await modalSubmit
-          .reply({
+          .editReply({
             content: `✅ Custom command **${name}** created.`,
-            flags: MessageFlags.Ephemeral,
           })
           .catch(() => {});
       } catch (e) {
         await modalSubmit
-          .reply({
+          .editReply({
             content: `Error: ${/** @type {any} */ (e)?.message || e}`,
-            flags: MessageFlags.Ephemeral,
           })
           .catch(() => {});
       }
@@ -1666,11 +1699,12 @@ async function categoryLoop(interaction, categoryId, token, options = {}) {
       continue;
     }
     if (kind === 'cmd-delete') {
+      await collected.deferUpdate().catch(() => {});
       const name = String(collected.values[0]);
       try {
         await customCommandManager.removeCommand(String(interaction.guildId), name);
         await collected
-          .update({
+          .editReply({
             embeds: [
               new EmbedBuilder()
                 .setColor(Colors.Green)
@@ -1682,7 +1716,7 @@ async function categoryLoop(interaction, categoryId, token, options = {}) {
           .catch(() => {});
       } catch {
         await collected
-          .update({
+          .editReply({
             embeds: [
               new EmbedBuilder()
                 .setColor(Colors.Red)
@@ -1864,4 +1898,5 @@ module.exports = {
   renderCategory,
   buildCategoryRow,
   categoryLoop,
+  saveSetting,
 };

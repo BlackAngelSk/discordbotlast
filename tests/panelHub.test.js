@@ -1054,6 +1054,48 @@ test('economy panel adds and removes shop items', async () => {
   }
 });
 
+test('saveSetting acks the interaction before the write (3s ack window)', async () => {
+  const settingsManager = require('../utils/core/settingsManager');
+  const original = settingsManager.setPrefixes;
+  const order = [];
+  settingsManager.setPrefixes = async (guildId, prefixes) => {
+    order.push('write');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    order.push(`write:${prefixes.join('|')}`);
+  };
+
+  const interaction = {
+    guild,
+    guildId: guild.id,
+    deferred: false,
+    replied: false,
+    isMessageComponent: () => true,
+    isModalSubmit: () => false,
+    deferUpdate: async () => {
+      interaction.deferred = true;
+      order.push('defer');
+    },
+    update: async () => {
+      order.push('update');
+    },
+    editReply: async () => {
+      order.push('editReply');
+    },
+  };
+
+  try {
+    const saved = engine.saveSetting(interaction, 'general', 'prefix', '!');
+    // deferUpdate must already have run — the write below it is what used to
+    // blow the 3s window and log "[setup] ack failed: Unknown interaction".
+    assert.deepStrictEqual(order, ['defer'], 'interaction must be acked first');
+    assert.strictEqual(await saved, true);
+    assert.deepStrictEqual(order, ['defer', 'write', 'write:!', 'editReply']);
+    assert.ok(!order.includes('update'), 'update() after deferUpdate answers 40060');
+  } finally {
+    settingsManager.setPrefixes = original;
+  }
+});
+
 Promise.all(pending).then(() => {
   console.log(`\n${'='.repeat(50)}`);
   console.log(`Results: ${passed} passed, ${failed} failed, ${passed + failed} total`);
