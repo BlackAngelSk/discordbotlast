@@ -1,0 +1,219 @@
+@echo off
+setlocal EnableExtensions EnableDelayedExpansion
+chcp 65001 >nul 2>nul
+
+REM ============================================================
+REM  start.bat - start / stop the Discord bot (Windows)
+REM
+REM    start.bat            foreground - Ctrl-C stops the bot
+REM    start.bat --bg       background - bot.log, bot.err.log, bot.pid
+REM    start.bat --stop     stop the bot started with --bg (or any)
+REM    start.bat --restart  stop, then start in the background
+REM    start.bat --logs     follow the background log
+REM    start.bat --pm2      start under pm2 (app name: discord-bot)
+REM    start.bat --help     show this help
+REM
+REM  Linux/macOS equivalent: ./start.sh
+REM ============================================================
+
+set "BOT_DIR=%~dp0"
+if "%BOT_DIR:~-1%"=="\" set "BOT_DIR=%BOT_DIR:~0,-1%"
+cd /d "%BOT_DIR%"
+title Discord Bot
+
+set "ACTION="
+if "%~1"=="" set "ACTION=foreground"
+if /i "%~1"=="--fg" set "ACTION=foreground"
+if /i "%~1"=="--bg" set "ACTION=bg"
+if /i "%~1"=="--stop" set "ACTION=stop"
+if /i "%~1"=="--restart" set "ACTION=restart"
+if /i "%~1"=="--logs" set "ACTION=logs"
+if /i "%~1"=="--pm2" set "ACTION=pm2"
+if /i "%~1"=="--help" goto :usage
+if /i "%~1"=="-h" goto :usage
+if /i "%~1"=="/?" goto :usage
+if not defined ACTION (
+  echo [start] Unknown option: %~1
+  goto :usage_error
+)
+
+if "%ACTION%"=="logs" goto :do_logs
+if "%ACTION%"=="stop" goto :do_stop
+if "%ACTION%"=="restart" goto :do_restart
+
+call :resolve_node
+if errorlevel 1 goto :no_node
+
+if not exist ".env" if not defined DISCORD_TOKEN (
+  echo [start] .env not found. Copy .env.example to .env and set DISCORD_TOKEN first:
+  echo         copy .env.example .env
+  goto :fail
+)
+
+if not exist "node_modules\" (
+  echo [start] Installing npm dependencies...
+  call npm install
+  if errorlevel 1 (
+    echo [start] npm install failed - fix the errors above and run start.bat again.
+    goto :fail
+  )
+)
+
+if "%ACTION%"=="pm2" goto :do_pm2
+if "%ACTION%"=="bg" goto :do_bg
+
+:do_foreground
+echo [start] Starting bot in the foreground ^(Ctrl-C to stop^)...
+"%NODE_BIN%" --no-deprecation index.js
+set "EXIT_CODE=!errorlevel!"
+if not "!EXIT_CODE!"=="0" (
+  echo [start] Bot exited with code !EXIT_CODE!.
+  call :maybe_pause
+)
+exit /b !EXIT_CODE!
+
+REM ------------------------------------------------------------
+REM  --bg: detached start, pid -> bot.pid
+REM ------------------------------------------------------------
+:do_bg
+set "BOT_PID="
+if exist "bot.pid" set /p BOT_PID=<bot.pid
+if defined BOT_PID (
+  tasklist /FI "PID eq !BOT_PID!" /NH 2>nul | find "!BOT_PID!" >nul
+  if not errorlevel 1 (
+    echo [start] Bot already running ^(PID !BOT_PID!^).
+    exit /b 0
+  )
+  del /q "bot.pid" >nul 2>nul
+)
+
+echo [start] Starting bot in the background...
+set "BOT_PID="
+for /f "usebackq delims=" %%P in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$p = Start-Process -FilePath '%NODE_BIN%' -ArgumentList '--no-deprecation','index.js' -WorkingDirectory '%BOT_DIR%' -RedirectStandardOutput '%BOT_DIR%\bot.log' -RedirectStandardError '%BOT_DIR%\bot.err.log' -WindowStyle Hidden -PassThru; $p.Id" 2^>nul`) do set "BOT_PID=%%P"
+if not defined BOT_PID (
+  echo [start] Could not start the bot in the background.
+  echo [start] Run "start.bat" in a window instead, or check that PowerShell works here.
+  goto :fail
+)
+>bot.pid echo !BOT_PID!
+timeout /t 2 /nobreak >nul 2>nul
+tasklist /FI "PID eq !BOT_PID!" /NH 2>nul | find "!BOT_PID!" >nul
+if errorlevel 1 (
+  echo [start] The bot exited right after starting. Last lines of bot.err.log:
+  powershell -NoProfile -Command "Get-Content -Path 'bot.err.log' -Tail 15" 2>nul
+  del /q "bot.pid" >nul 2>nul
+  goto :fail
+)
+echo [start] Bot started in the background - PID !BOT_PID!
+echo [start] Logs: bot.log / bot.err.log   Follow: start.bat --logs   Stop: start.bat --stop
+exit /b 0
+
+REM ------------------------------------------------------------
+REM  --stop
+REM ------------------------------------------------------------
+:do_stop
+set "BOT_PID="
+if exist "bot.pid" set /p BOT_PID=<bot.pid
+if not defined BOT_PID if exist ".discord-bot.lock" (
+  for /f "delims=" %%P in ('powershell -NoProfile -Command "(Get-Content -Raw '.discord-bot.lock' ^| ConvertFrom-Json).pid" 2^>nul') do set "BOT_PID=%%P"
+)
+if not defined BOT_PID goto :stop_none
+tasklist /FI "PID eq !BOT_PID!" /NH 2>nul | find "!BOT_PID!" >nul
+if errorlevel 1 goto :stop_none
+taskkill /PID !BOT_PID! /T /F >nul 2>nul
+if errorlevel 1 (
+  echo [start] Could not stop PID !BOT_PID! - try running this file as administrator.
+  goto :fail
+)
+del /q "bot.pid" >nul 2>nul
+echo [start] Bot stopped ^(PID !BOT_PID!^).
+exit /b 0
+
+:stop_none
+del /q "bot.pid" >nul 2>nul
+echo [start] No running bot found ^(bot.pid missing or process already gone^).
+exit /b 0
+
+REM ------------------------------------------------------------
+REM  --restart
+REM ------------------------------------------------------------
+:do_restart
+call :do_stop
+call :resolve_node
+if errorlevel 1 goto :no_node
+goto :do_bg
+
+REM ------------------------------------------------------------
+REM  --logs
+REM ------------------------------------------------------------
+:do_logs
+if not exist "bot.log" if not exist "bot.err.log" (
+  echo [start] No log files yet - start the bot with: start.bat --bg
+  goto :fail
+)
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Path 'bot*.log' -Tail 40 -Wait"
+exit /b 0
+
+REM ------------------------------------------------------------
+REM  --pm2
+REM ------------------------------------------------------------
+:do_pm2
+where pm2 >nul 2>nul
+if errorlevel 1 (
+  echo [start] pm2 not found. Install it and reopen this window:
+  echo         npm install -g pm2
+  goto :fail
+)
+call pm2 start ecosystem.config.js
+if errorlevel 1 goto :fail
+echo [start] Bot started via pm2 - "pm2 logs discord-bot" to follow, "pm2 stop discord-bot" to stop.
+exit /b 0
+
+REM ------------------------------------------------------------
+REM  helpers
+REM ------------------------------------------------------------
+:resolve_node
+set "NODE_BIN="
+for /f "delims=" %%N in ('where node 2^>nul') do if not defined NODE_BIN set "NODE_BIN=%%N"
+if not defined NODE_BIN if exist "%ProgramFiles%\nodejs\node.exe" set "NODE_BIN=%ProgramFiles%\nodejs\node.exe"
+if not defined NODE_BIN if exist "%LocalAppData%\Programs\nodejs\node.exe" set "NODE_BIN=%LocalAppData%\Programs\nodejs\node.exe"
+if not defined NODE_BIN exit /b 1
+"%NODE_BIN%" -v >nul 2>nul
+if errorlevel 1 exit /b 1
+exit /b 0
+
+:no_node
+echo [start] node not found. Install the Node.js LTS from https://nodejs.org and reopen this window.
+goto :fail
+
+:maybe_pause
+set "CMDLINE=%cmdcmdline%"
+if not defined CMDLINE exit /b 0
+echo !CMDLINE! | find /i "%~nx0" >nul
+if errorlevel 1 exit /b 0
+pause
+exit /b 0
+
+:fail
+call :maybe_pause
+exit /b 1
+
+:usage_error
+call :usage
+exit /b 1
+
+:usage
+echo.
+echo  start.bat - Discord bot launcher ^(Windows^)
+echo.
+echo    start.bat            Start in the foreground ^(Ctrl-C to stop^)
+echo    start.bat --bg       Start in the background ^(bot.log, bot.pid^)
+echo    start.bat --stop     Stop the bot
+echo    start.bat --restart  Restart in the background
+echo    start.bat --logs     Follow the background log
+echo    start.bat --pm2      Start under pm2 ^(name: discord-bot^)
+echo    start.bat --help     Show this help
+echo.
+echo  Linux/macOS: ./start.sh
+echo.
+exit /b 0
