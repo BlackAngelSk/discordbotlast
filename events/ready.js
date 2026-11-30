@@ -170,5 +170,27 @@ module.exports = {
         console.error('Error starting crypto tracker:', error);
       }
     }, 23000);
+
+    // Seed invite-use counters. guildMemberAdd compares against this snapshot to
+    // work out which invite was used; without a baseline it credited the first
+    // invite in the guild's collection for every join.
+    setTimeout(async () => {
+      try {
+        readyClient.invites = readyClient.invites || new Map();
+        let seeded = 0;
+        for (const guild of readyClient.guilds.cache.values()) {
+          const invites = await guild.invites.fetch().catch(() => null);
+          if (!invites) continue;
+          readyClient.invites.set(
+            guild.id,
+            new Map([...invites.values()].map((invite) => [invite.code, invite]))
+          );
+          seeded += 1;
+        }
+        console.log(`✅ Invite cache seeded for ${seeded} server(s)`);
+      } catch (error) {
+        console.error('Error seeding invite cache:', error);
+      }
+    }, 25000);
   },
 };

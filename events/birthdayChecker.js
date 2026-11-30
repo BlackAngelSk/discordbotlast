@@ -22,7 +22,10 @@ module.exports = {
 
             // Find announcement channel
             let announcementChannel = guild.channels.cache.find(
-              (c) => c.name === 'announcements' || c.name === 'general'
+              (c) =>
+                (c.name === 'announcements' || c.name === 'general') &&
+                typeof c.isTextBased === 'function' &&
+                c.isTextBased()
             );
 
             if (!announcementChannel && guild.systemChannel) {
@@ -41,6 +44,11 @@ module.exports = {
                 const user = await client.users.fetch(userId);
                 const age = birthdayManager.getAge(birthday);
                 const reward = 1000;
+
+                // Mark first: the reward must not be paid twice when the
+                // announcement fails (missing permission, channel gone) and the
+                // hourly checker comes back to this user.
+                birthdayManager.setLastCelebrated(guildId, userId);
 
                 // Give birthday reward
                 await economyManager.addMoney(guildId, userId, reward);
@@ -70,7 +78,6 @@ module.exports = {
                   embeds: [embed],
                 });
 
-                birthdayManager.setLastCelebrated(guildId, userId);
                 console.log(`🎂 Birthday celebrated for ${user.tag}`);
               } catch (e) {
                 console.error(`Error celebrating birthday for user ${userId}:`, e);

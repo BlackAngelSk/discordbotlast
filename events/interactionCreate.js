@@ -18,6 +18,7 @@ const moderationManager = require('../utils/moderationManager');
 const activityTracker = require('../utils/activityTracker');
 const verificationManager = require('../utils/verificationManager');
 const roleMenuManager = require('../utils/roleMenuManager');
+const { isDJ } = require('../utils/permissions');
 
 function isInteractionAckError(error) {
   const code = error?.code ?? error?.rawError?.code;
@@ -58,7 +59,14 @@ module.exports = {
 
     // Handle select menu interactions
     if (interaction.isStringSelectMenu()) {
-      if (interaction.customId.startsWith('shop_')) {
+      // Only the custom-role shop menus belong here. `/shop` renders its own
+      // `shop_purchase` menu and handles it in a collector on the reply message;
+      // matching it here as well deferred the interaction first, so the collector's
+      // reply failed with 40060 and every purchase was reported as "Item not found".
+      if (
+        interaction.customId === 'shop_color_select' ||
+        interaction.customId === 'shop_badge_select'
+      ) {
         try {
           await interaction.deferReply({ flags: 64 });
 
@@ -932,6 +940,19 @@ module.exports = {
 
     if (!queue) {
       return interaction.reply({ content: '❌ These controls are no longer active.', flags: 64 });
+    }
+
+    // The prefix/slash music commands require the DJ role (or being alone with
+    // the bot); the buttons must not be a way around that.
+    const voiceChannel = interaction.member?.voice?.channel;
+    const aloneWithBot = voiceChannel
+      ? voiceChannel.members.filter((m) => !m.user.bot).size === 1
+      : false;
+    if (!aloneWithBot && !isDJ(interaction.member)) {
+      return interaction.reply({
+        content: '❌ You need the DJ role to control the music.',
+        flags: 64,
+      });
     }
 
     try {

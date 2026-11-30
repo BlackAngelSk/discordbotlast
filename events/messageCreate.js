@@ -84,11 +84,51 @@ async function isPhishingDomain(domain) {
 }
 // ─────────────────────────────────────────────────────────────────────────────
 
+const DISBOARD_BOT_ID = '302050872383242240';
+
+/**
+ * Disboard posts a "Bump done!" embed when /bump succeeds. This has to run before
+ * the `message.author.bot` early return — Disboard is a bot application, so the
+ * old in-handler check could never fire.
+ */
+async function handleBumpReminder(message, client) {
+  if (!message.guildId || !message.embeds?.length) return;
+
+  const embedDesc = message.embeds[0]?.description || '';
+  if (!/bump done|bumped/i.test(embedDesc)) return;
+
+  try {
+    const bumpSettings = settingsManager.get(message.guildId);
+    if (!bumpSettings?.bumpReminderEnabled || !bumpSettings?.bumpReminderChannel) return;
+
+    const ch = await client.channels.fetch(bumpSettings.bumpReminderChannel).catch(() => null);
+    if (!ch) return;
+
+    setTimeout(
+      async () => {
+        const mention = bumpSettings.bumpReminderRole
+          ? `<@&${bumpSettings.bumpReminderRole}>`
+          : '@here';
+        await ch
+          .send(`🔔 ${mention} It's been **2 hours** — time to \`/bump\` the server on Disboard!`)
+          .catch(() => {});
+      },
+      2 * 60 * 60 * 1000
+    );
+  } catch (err) {
+    console.error('Bump reminder error:', err);
+  }
+}
+
 module.exports = {
   name: Events.MessageCreate,
   async execute(message, client) {
-    // Ignore bot messages
-    if (message.author.bot) return;
+    // Ignore bot messages — except Disboard, whose bump confirmation drives the
+    // reminder below.
+    if (message.author.bot) {
+      if (message.author.id === DISBOARD_BOT_ID) await handleBumpReminder(message, client);
+      return;
+    }
 
     // Continue active counting games immediately so moderation returns do not block recovery.
     try {
@@ -149,7 +189,11 @@ module.exports = {
         message.mentions.users.size
       );
 
-      if (automodResult.violation) {
+      // Invite links are moderated below with guild-aware logic (the server's own
+      // invites are allowed), so don't let the blunt automod rule delete them here.
+      const inviteViolation =
+        automodResult.violation && /invite/i.test(String(automodResult.reason || ''));
+      if (automodResult.violation && !inviteViolation) {
         try {
           await message.delete();
           const warning = await message.channel.send(
@@ -296,7 +340,7 @@ module.exports = {
           }
 
           // Anti-invite filter — block external Discord invites
-          if (settings.blockInvites) {
+          if (settings.antiInvite) {
             const inviteMatches = message.content.match(INVITE_REGEX);
             if (inviteMatches && inviteMatches.length > 0) {
               const guildInvites = await message.guild.invites.fetch().catch(() => null);
@@ -320,42 +364,6 @@ module.exports = {
         }
       } catch (err) {
         console.error('Anti-phishing/invite check error:', err);
-      }
-    }
-
-    // ── Bump reminder detection (Disboard bot) ────────────────────────────
-    if (message.author.id === '302050872383242240' && message.embeds.length > 0) {
-      const embedDesc = message.embeds[0]?.description || '';
-      if (
-        embedDesc.includes('Bump done') ||
-        embedDesc.includes('bump done') ||
-        embedDesc.toLowerCase().includes('bumped')
-      ) {
-        try {
-          const bumpSettings = settingsManager.get(message.guildId);
-          if (bumpSettings?.bumpReminderEnabled && bumpSettings?.bumpReminderChannel) {
-            const ch = await client.channels
-              .fetch(bumpSettings.bumpReminderChannel)
-              .catch(() => null);
-            if (ch) {
-              setTimeout(
-                async () => {
-                  const mention = bumpSettings.bumpReminderRole
-                    ? `<@&${bumpSettings.bumpReminderRole}>`
-                    : '@here';
-                  await ch
-                    .send(
-                      `🔔 ${mention} It's been **2 hours** — time to \`/bump\` the server on Disboard!`
-                    )
-                    .catch(() => {});
-                },
-                2 * 60 * 60 * 1000
-              );
-            }
-          }
-        } catch (err) {
-          console.error('Bump reminder error:', err);
-        }
       }
     }
 
@@ -470,7 +478,12 @@ module.exports = {
 
       if (customCommand) {
         try {
-          return message.reply(customCommand);
+          // getCommand() returns { response, cooldown, requiredRole, ... }, not a
+          // string — replying with the object sent an empty payload that the API
+          // rejected (and the rejection was never awaited).
+          const text = String(customCommand.response || '').trim();
+          if (!text) return;
+          return await message.reply(text);
         } catch (error) {
           console.error('Custom command error:', error);
         }

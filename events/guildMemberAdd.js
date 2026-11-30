@@ -124,21 +124,28 @@ module.exports = {
       // Track invite
       try {
         const invites = await member.guild.invites.fetch();
-        const guildInvites = client.invites || new Map();
+        if (!client.invites) client.invites = new Map();
+        const guildInvites = client.invites;
 
-        if (!guildInvites.has(member.guild.id)) {
-          guildInvites.set(member.guild.id, new Map());
+        // No baseline (first join after boot, seeding still running): record the
+        // snapshot and skip attribution. Guessing here credited the first invite
+        // in the collection with every join.
+        let oldInvites = guildInvites.get(member.guild.id);
+        const hasBaseline = Boolean(oldInvites);
+        if (!hasBaseline) {
+          oldInvites = new Map();
+          guildInvites.set(member.guild.id, oldInvites);
         }
 
-        const oldInvites = guildInvites.get(member.guild.id);
         let inviter = null;
+        if (hasBaseline) {
+          for (const invite of invites.values()) {
+            const oldInvite = oldInvites.get(invite.code);
 
-        for (const invite of invites.values()) {
-          const oldInvite = oldInvites.get(invite.code);
-
-          if (!oldInvite || oldInvite.uses < invite.uses) {
-            inviter = invite.inviter;
-            break;
+            if (!oldInvite || oldInvite.uses < invite.uses) {
+              inviter = invite.inviter;
+              break;
+            }
           }
         }
 

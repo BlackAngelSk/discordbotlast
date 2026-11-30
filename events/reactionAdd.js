@@ -37,21 +37,12 @@ module.exports = {
         }
       }
 
-      // Check for starboard
-      const settingsPath = path.join(__dirname, '..', 'data', 'settings.json');
-      let settings = {};
-      try {
-        const data = await fs.readFile(settingsPath, 'utf8');
-        settings = JSON.parse(data);
-      } catch (error) {
-        settings = {};
-      }
-
-      const starboardChannelId = settings[message.guildId]?.starboardChannel;
-      const starboardThreshold = Math.max(
-        1,
-        Number(settings[message.guildId]?.starboardThreshold) || 3
-      );
+      // Check for starboard (settingsManager is the source of truth; reading the
+      // JSON file directly missed writes the manager had not flushed yet)
+      const settingsManager = require('../utils/settingsManager');
+      const guildSettings = settingsManager.get(message.guildId) || {};
+      const starboardChannelId = guildSettings.starboardChannel;
+      const starboardThreshold = Math.max(1, Number(guildSettings.starboardThreshold) || 3);
       if (
         starboardChannelId &&
         (reaction.emoji.name === 'star' || reaction.emoji.toString() === '⭐')
