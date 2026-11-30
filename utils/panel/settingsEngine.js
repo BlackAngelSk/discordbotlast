@@ -131,10 +131,12 @@ function encC(v) {
  */
 function getCustomCommands(guildId) {
   try {
+    // getCommands() returns { name: {response, ...} } — spreading it as an array
+    // left .length undefined, so the panel always claimed there were none.
     const cmds = customCommandManager.getCommands
-      ? customCommandManager.getCommands(guildId) || []
-      : [];
-    return /** @type {Array<{ name: string }>} */ (cmds);
+      ? customCommandManager.getCommands(guildId) || {}
+      : {};
+    return Object.entries(cmds).map(([name, cmd]) => ({ name, ...cmd }));
   } catch {
     return [];
   }
@@ -288,7 +290,7 @@ const SETTINGS = {
       label: 'Logging channel',
       hint: 'Channel receiving audit-log events.',
       emoji: '📜',
-      read: (g) => loggingManager.getLoggingChannel(g),
+      read: (g) => loggingManager.getLoggingChannelSync(g),
       write: async (g, v) => {
         await loggingManager.setLoggingChannel(g, v || null);
       },
@@ -336,6 +338,7 @@ const SETTINGS = {
       label: 'Auto-moderation',
       hint: 'Master toggle.',
       emoji: '🤖',
+      read: (g) => moderationManager.getAutomodSettings(g).enabled,
       write: async (g, v) => moderationManager.updateAutomodSettings(g, { enabled: !!v }),
     },
     {
@@ -344,6 +347,7 @@ const SETTINGS = {
       label: 'Anti-spam',
       hint: 'Block spam.',
       emoji: '🚫',
+      read: (g) => moderationManager.getAutomodSettings(g).antiSpam,
       write: async (g, v) => moderationManager.updateAutomodSettings(g, { antiSpam: !!v }),
     },
     {
@@ -352,6 +356,7 @@ const SETTINGS = {
       label: 'Anti-invite',
       hint: 'Block Discord invite links.',
       emoji: '🔗',
+      read: (g) => moderationManager.getAutomodSettings(g).antiInvite,
       write: async (g, v) => moderationManager.updateAutomodSettings(g, { antiInvite: !!v }),
     },
     {
@@ -360,6 +365,7 @@ const SETTINGS = {
       label: 'Emoji-only',
       hint: 'Force emoji-only in selected channels.',
       emoji: '😀',
+      read: (g) => moderationManager.getAutomodSettings(g).emojiOnly,
       write: async (g, v) => moderationManager.updateAutomodSettings(g, { emojiOnly: !!v }),
     },
     {
@@ -370,6 +376,7 @@ const SETTINGS = {
       min: 1,
       max: 50,
       emoji: '📣',
+      read: (g) => moderationManager.getAutomodSettings(g).maxMentions,
       write: async (g, v) => moderationManager.updateAutomodSettings(g, { maxMentions: Number(v) }),
     },
     {
@@ -380,6 +387,7 @@ const SETTINGS = {
       min: 1,
       max: 100,
       emoji: '😀',
+      read: (g) => moderationManager.getAutomodSettings(g).maxEmojis,
       write: async (g, v) => moderationManager.updateAutomodSettings(g, { maxEmojis: Number(v) }),
     },
     {
@@ -388,6 +396,7 @@ const SETTINGS = {
       label: 'Bad words (one per line)',
       hint: 'Words auto-moderation blocks.',
       emoji: '🚷',
+      read: (g) => (moderationManager.getAutomodSettings(g).badWords || []).join('\n'),
       write: async (g, v) =>
         moderationManager.updateAutomodSettings(g, {
           badWords: String(v)
@@ -1526,6 +1535,10 @@ async function categoryLoop(interaction, categoryId, token, options = {}) {
             components: [buildCategoryRow(guild)],
           })
           .catch(() => {});
+      } else {
+        // The hub redraws through the original interaction; this click still has
+        // to be acknowledged or Discord shows "This interaction failed".
+        await collected.deferUpdate().catch(() => {});
       }
       return 'back';
     }

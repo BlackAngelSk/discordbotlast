@@ -226,7 +226,10 @@ async function runServerBuilderPanel(ctx) {
 
     const id = String(collected.customId);
 
-    if (id === `build:back:${token}`) return 'back';
+    if (id === `build:back:${token}`) {
+      await collected.deferUpdate().catch(() => {});
+      return 'back';
+    }
 
     if (id === `build:category:${token}` || id === `build:role:${token}`) {
       const kind = id.startsWith('build:category:') ? 'category' : 'role';

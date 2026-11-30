@@ -261,7 +261,10 @@ async function runOwnerPanel(ctx) {
 
     const id = String(collected.customId);
 
-    if (id === `owner:back:${token}`) return 'back';
+    if (id === `owner:back:${token}`) {
+      await collected.deferUpdate().catch(() => {});
+      return 'back';
+    }
 
     if (id === `owner:refresh:${token}`) {
       await render(collected);

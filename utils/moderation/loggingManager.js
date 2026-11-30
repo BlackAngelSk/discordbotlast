@@ -48,6 +48,18 @@ async function getLoggingChannel(guildId) {
   return settings[guildId]?.loggingChannel || null;
 }
 
+// Synchronous variant for read-only renderers (the settings panel formats values
+// synchronously; a Promise there rendered as "{}").
+function getLoggingChannelSync(guildId) {
+  try {
+    if (!fsSync.existsSync(LOGGING_SETTINGS_FILE)) return null;
+    const data = JSON.parse(fsSync.readFileSync(LOGGING_SETTINGS_FILE, 'utf8'));
+    return data[guildId]?.loggingChannel || null;
+  } catch {
+    return null;
+  }
+}
+
 // Send log to channel
 async function sendLog(guildId, embed, client) {
   try {
@@ -243,6 +255,7 @@ function getChannelType(type) {
 module.exports = {
   setLoggingChannel,
   getLoggingChannel,
+  getLoggingChannelSync,
   sendLog,
   logMessageDelete,
   logMessageEdit,

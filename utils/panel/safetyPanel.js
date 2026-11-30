@@ -150,7 +150,10 @@ async function runSafetyPanel(ctx) {
 
     const id = String(collected.customId);
 
-    if (id === `safety:back:${token}`) return 'back';
+    if (id === `safety:back:${token}`) {
+      await collected.deferUpdate().catch(() => {});
+      return 'back';
+    }
 
     if (id === `safety:refresh:${token}`) {
       await collected

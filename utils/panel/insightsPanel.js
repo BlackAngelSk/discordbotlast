@@ -218,7 +218,10 @@ async function runInsightsPanel(ctx) {
     if (!collected) return 'timeout';
 
     const id = String(collected.customId);
-    if (id === `insights:back:${token}`) return 'back';
+    if (id === `insights:back:${token}`) {
+      await collected.deferUpdate().catch(() => {});
+      return 'back';
+    }
 
     const nextView = VIEWS.find((candidate) => id === `insights:${candidate}:${token}`);
     if (nextView) {

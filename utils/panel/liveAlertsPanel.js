@@ -277,7 +277,10 @@ async function runLiveAlertsPanel(ctx) {
     const id = String(collected.customId).split(':');
     const kind = id[1];
 
-    if (kind === 'back') return 'back';
+    if (kind === 'back') {
+      await collected.deferUpdate().catch(() => {});
+      return 'back';
+    }
 
     if (kind === 'refresh') {
       await render(collected);

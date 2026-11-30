@@ -112,7 +112,12 @@ async function runCommunityPanel(ctx) {
     if (!collected) return 'timeout';
 
     const id = String(collected.customId);
-    if (id === `community:back:${token}`) return 'back';
+    if (id === `community:back:${token}`) {
+      // Ack the click: the hub re-renders through the original interaction, so
+      // without this the Back button shows "This interaction failed".
+      await collected.deferUpdate().catch(() => {});
+      return 'back';
+    }
 
     if (id === `community:refresh:${token}`) {
       await collected

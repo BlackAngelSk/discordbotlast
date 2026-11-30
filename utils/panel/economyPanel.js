@@ -387,6 +387,7 @@ async function runEconomyPanel(ctx) {
     const id = String(collected.customId);
 
     if (id === `econ:back:${token}`) {
+      await collected.deferUpdate().catch(() => {});
       return 'back';
     }
 
