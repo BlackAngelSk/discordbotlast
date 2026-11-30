@@ -32,8 +32,7 @@ module.exports = {
       });
     }
 
-    queue.songs = [];
-    queue.player.stop();
+    queue.stop();
 
     const embed = new EmbedBuilder()
       .setColor(0xed4245)

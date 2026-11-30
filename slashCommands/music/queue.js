@@ -6,25 +6,26 @@ module.exports = {
   async execute(interaction) {
     const queue = interaction.client.queues.get(interaction.guild.id);
 
-    if (!queue || queue.songs.length === 0) {
+    if (!queue || (!queue.currentSong && queue.songs.length === 0)) {
       return interaction.reply({
         content: '❌ The queue is empty!',
         flags: MessageFlags.Ephemeral,
       });
     }
 
-    const embed = new EmbedBuilder()
-      .setColor(0x5865f2)
-      .setTitle('🎵 Music Queue')
-      .setDescription(
-        `**Now Playing:**\n[${queue.songs[0].title}](${queue.songs[0].url})\nRequested by: ${queue.songs[0].requester}`
-      )
-      .setThumbnail(queue.songs[0].thumbnail);
+    const embed = new EmbedBuilder().setColor(0x5865f2).setTitle('🎵 Music Queue');
 
-    if (queue.songs.length > 1) {
+    if (queue.currentSong) {
+      embed.setDescription(
+        `**Now Playing:**\n[${queue.currentSong.title}](${queue.currentSong.url})\nRequested by: ${queue.currentSong.requester}`
+      );
+      if (queue.currentSong.thumbnail) embed.setThumbnail(queue.currentSong.thumbnail);
+    }
+
+    if (queue.songs.length > 0) {
       let queueList = '';
-      for (let i = 1; i < Math.min(10, queue.songs.length); i++) {
-        queueList += `**${i}.** [${queue.songs[i].title}](${queue.songs[i].url})\n`;
+      for (let i = 0; i < Math.min(10, queue.songs.length); i++) {
+        queueList += `**${i + 1}.** [${queue.songs[i].title}](${queue.songs[i].url})\n`;
       }
       if (queue.songs.length > 10) {
         queueList += `\n*...and ${queue.songs.length - 10} more songs*`;
@@ -33,7 +34,7 @@ module.exports = {
     }
 
     embed.setFooter({
-      text: `Total songs: ${queue.songs.length} | Loop: ${queue.loop ? 'On' : 'Off'}`,
+      text: `Total songs: ${queue.songs.length + (queue.currentSong ? 1 : 0)} | Loop: ${queue.loop && queue.loop !== 'off' ? 'On' : 'Off'}`,
     });
 
     await interaction.reply({ embeds: [embed] });

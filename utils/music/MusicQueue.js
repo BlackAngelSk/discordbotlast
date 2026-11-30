@@ -241,8 +241,9 @@ class MusicQueue {
       // Try autoplay if enabled
       if (this.autoplay && this.currentSong) {
         console.log('🎲 Attempting autoplay...');
-        await this.getRelatedSong();
-        return;
+        const queued = await this.getRelatedSong();
+        if (queued) return;
+        console.log('🎲 Autoplay found nothing to play');
       }
 
       this.isPlaying = false;
@@ -313,29 +314,41 @@ class MusicQueue {
 
         this.suppressNextIdleAdvance = true;
 
-        try {
-          this.player.stop();
-        } catch (_) {}
+        // Capture this track's children before anything else can replace them:
+        // playNext() below spawns the next song's processes, and a timer that
+        // dereferences `this` at fire time would kill the new track instead.
+        const deadFfmpeg = this.ffmpegProcess;
+        const deadYtdlp = this.ytdlpProcess;
+        this.ffmpegProcess = null;
+        this.ytdlpProcess = null;
 
-        if (this.ffmpegProcess && this.ffmpegProcess.stdin) {
+        // Force the stop: with silencePaddingFrames the non-forced stop only
+        // schedules silence and emits no Idle, so the flag would survive into the
+        // next track and swallow its real Idle event.
+        try {
+          const stopped = this.player.stop(true);
+          if (!stopped) this.suppressNextIdleAdvance = false;
+        } catch (_) {
+          this.suppressNextIdleAdvance = false;
+        }
+
+        if (deadFfmpeg && deadFfmpeg.stdin) {
           try {
-            this.ffmpegProcess.stdin.end();
+            deadFfmpeg.stdin.end();
           } catch (_) {}
         }
 
         setTimeout(() => {
-          if (this.ffmpegProcess) {
+          if (deadFfmpeg) {
             try {
-              this.ffmpegProcess.kill('SIGKILL');
+              deadFfmpeg.kill('SIGKILL');
             } catch (_) {}
-            this.ffmpegProcess = null;
           }
-          if (this.ytdlpProcess) {
+          if (deadYtdlp) {
             try {
-              intentionallyKilled.add(this.ytdlpProcess);
-              this.ytdlpProcess.kill('SIGKILL');
+              intentionallyKilled.add(deadYtdlp);
+              deadYtdlp.kill('SIGKILL');
             } catch (_) {}
-            this.ytdlpProcess = null;
           }
         }, 100);
 
@@ -569,7 +582,7 @@ class MusicQueue {
       this.songs.unshift(this.currentSong);
     }
 
-    this.player.stop();
+    this.player.stop(true);
     // Manually set current song and play
     this.currentSong = null;
     this.songs.unshift(previousSong);
@@ -593,7 +606,7 @@ class MusicQueue {
     // Remove all songs before the position
     const skipped = position - 1;
     this.songs.splice(0, skipped);
-    this.player.stop();
+    this.player.stop(true);
     return true;
   }
 
@@ -602,30 +615,38 @@ class MusicQueue {
     this.clearDisconnectTimer();
     this.songs = [];
 
-    // Stop the player first
-    this.player.stop();
+    // Detach this track's children before the forced stop: Idle fires
+    // synchronously and must never see the old processes.
+    const deadFfmpeg = this.ffmpegProcess;
+    const deadYtdlp = this.ytdlpProcess;
+    this.ffmpegProcess = null;
+    this.ytdlpProcess = null;
+
+    // Force: a non-forced stop only drains silencePaddingFrames, and while paused
+    // it never reaches Idle at all. The Idle handler consumes isShuttingDown;
+    // clear it here too for the already-idle case, where no event is emitted.
+    this.player.stop(true);
+    this.isShuttingDown = false;
 
     // Close FFmpeg stdin to prevent write errors
-    if (this.ffmpegProcess && this.ffmpegProcess.stdin) {
+    if (deadFfmpeg && deadFfmpeg.stdin) {
       try {
-        this.ffmpegProcess.stdin.end();
+        deadFfmpeg.stdin.end();
       } catch (_) {}
     }
 
     // Kill processes after a short delay
     setTimeout(() => {
-      if (this.ffmpegProcess) {
+      if (deadFfmpeg) {
         try {
-          this.ffmpegProcess.kill('SIGKILL');
+          deadFfmpeg.kill('SIGKILL');
         } catch (_) {}
-        this.ffmpegProcess = null;
       }
-      if (this.ytdlpProcess) {
+      if (deadYtdlp) {
         try {
-          intentionallyKilled.add(this.ytdlpProcess);
-          this.ytdlpProcess.kill('SIGKILL');
+          intentionallyKilled.add(deadYtdlp);
+          deadYtdlp.kill('SIGKILL');
         } catch (_) {}
-        this.ytdlpProcess = null;
       }
     }, 100);
 
@@ -634,30 +655,35 @@ class MusicQueue {
   }
 
   skip() {
-    // Stop the player first
-    this.player.stop();
+    // Capture this track's children first: the forced stop below advances the
+    // queue synchronously and replaces them with the next song's processes.
+    const deadFfmpeg = this.ffmpegProcess;
+    const deadYtdlp = this.ytdlpProcess;
+    this.ffmpegProcess = null;
+    this.ytdlpProcess = null;
+
+    // Stop the player first (forced: Idle must fire even while paused)
+    this.player.stop(true);
 
     // Close FFmpeg stdin to prevent write errors
-    if (this.ffmpegProcess && this.ffmpegProcess.stdin) {
+    if (deadFfmpeg && deadFfmpeg.stdin) {
       try {
-        this.ffmpegProcess.stdin.end();
+        deadFfmpeg.stdin.end();
       } catch (_) {}
     }
 
     // Kill processes after a short delay
     setTimeout(() => {
-      if (this.ffmpegProcess) {
+      if (deadFfmpeg) {
         try {
-          this.ffmpegProcess.kill('SIGKILL');
+          deadFfmpeg.kill('SIGKILL');
         } catch (_) {}
-        this.ffmpegProcess = null;
       }
-      if (this.ytdlpProcess) {
+      if (deadYtdlp) {
         try {
-          intentionallyKilled.add(this.ytdlpProcess);
-          this.ytdlpProcess.kill('SIGKILL');
+          intentionallyKilled.add(deadYtdlp);
+          deadYtdlp.kill('SIGKILL');
         } catch (_) {}
-        this.ytdlpProcess = null;
       }
     }, 100);
   }
@@ -687,8 +713,12 @@ class MusicQueue {
     return this.setVolume(this.volume - 0.1);
   }
 
+  /**
+   * Queue a related track for autoplay.
+   * @returns {Promise<boolean>} true when a song was queued and playback restarted
+   */
   async getRelatedSong() {
-    if (!this.currentSong || !this.currentSong.url) return;
+    if (!this.currentSong || !this.currentSong.url) return false;
 
     try {
       // Autoplay — search a related track by the current song's title.
@@ -697,7 +727,7 @@ class MusicQueue {
 
       // Get a random video from results (not the same as current)
       const relatedVideos = related.filter((v) => v.url !== this.currentSong.url);
-      if (relatedVideos.length === 0) return;
+      if (relatedVideos.length === 0) return false;
 
       const randomVideo = relatedVideos[Math.floor(Math.random() * relatedVideos.length)];
 
@@ -712,9 +742,11 @@ class MusicQueue {
       this.addSong(song);
       console.log('🎵 Autoplay added:', song.title);
       this.playNext();
+      return true;
     } catch (error) {
       console.error('Error getting related song:', error);
       this.isPlaying = false;
+      return false;
     }
   }
 }

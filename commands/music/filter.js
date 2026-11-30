@@ -52,7 +52,9 @@ module.exports = {
       queue.songs.unshift(current);
       queue.currentSong = null;
     }
-    queue.player.stop(); // triggers playNext → plays with new filter
+    // Force the stop: an unforced stop only drains silence padding and never
+    // reaches Idle while the player is paused.
+    queue.player.stop(true); // triggers playNext → plays with new filter
 
     const label = FILTERS[filterName] || 'None';
     const embed = new EmbedBuilder()

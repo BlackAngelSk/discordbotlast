@@ -26,7 +26,7 @@ module.exports = {
 
     // A queue can outlive its audio resource (track ended, player destroyed).
     // Without a live resource there is nothing to change the volume on.
-    const volumeController = queue.resource?.volume;
+    const volumeController = queue.currentResource?.volume;
     if (!volumeController || typeof volumeController.setVolume !== 'function') {
       return interaction.reply({
         content: '❌ There is no music playing right now — start a track first.',
@@ -52,8 +52,9 @@ module.exports = {
     }
 
     const volume = interaction.options.getInteger('level');
-    queue.volume = volume;
-    volumeController.setVolume(volume / 100);
+    // queue.volume is a 0-2 multiplier everywhere else (setVolume clamps it that
+    // way); storing the raw 0-100 level made !volume report 5000%.
+    queue.setVolume(volume / 100);
 
     const embed = new EmbedBuilder()
       .setColor(0x5865f2)

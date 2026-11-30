@@ -37,7 +37,9 @@ module.exports = {
       });
     }
 
-    queue.player.stop();
+    // queue.skip() force-stops (Idle fires even while paused) and cleans up the
+    // yt-dlp/ffmpeg children of the track being left behind.
+    queue.skip();
 
     const embed = new EmbedBuilder()
       .setColor(0x5865f2)
