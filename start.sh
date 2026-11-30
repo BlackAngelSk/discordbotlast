@@ -11,11 +11,6 @@ set -euo pipefail
 BOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$BOT_DIR"
 
-if [ ! -f .env ]; then
-  echo ".env not found — copy .env.example to .env and set DISCORD_TOKEN first." >&2
-  exit 1
-fi
-
 if ! command -v node >/dev/null 2>&1; then
   echo "node not found. Install Node.js (pacman -S nodejs)." >&2
   exit 1
@@ -44,10 +39,17 @@ if ! "$NODE_BIN" -v >/dev/null 2>&1; then
   exit 1
 fi
 
+# .env: created from .env.example when missing, and DISCORD_TOKEN is validated
+# (a copied example passes a plain existence check but fails at login).
+"$NODE_BIN" scripts/check-env.js --env-only
+
 if [ ! -d node_modules ]; then
   echo "Installing npm dependencies..."
   npm install
 fi
+
+# Native/binary dependencies: warns when npm skipped their install scripts.
+"$NODE_BIN" scripts/check-env.js
 
 case "${1:-}" in
   --bg)

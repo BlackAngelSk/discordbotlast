@@ -41,6 +41,13 @@ cd discordbotlast
 npm install
 ```
 
+> **npm 12+** blocks dependency install scripts by default. The packages this bot
+> needs are already approved in `package.json` → `allowScripts`. If install still
+> prints `install scripts blocked`, run `npm install-scripts approve --all` and then
+> `npm rebuild` — without those scripts `better-sqlite3` has no native build and
+> `ffmpeg-static`/`yt-dlp` never download their binaries (music and the database
+> will fail at runtime).
+
 3. Create or update the `.env` file in the project root.
 
 ## Required Environment Variables
@@ -170,8 +177,13 @@ After startup, confirm the following:
 ### Bot does not start
 
 - Check the bot token in `.env`
+- `Missing required environment variables: DISCORD_TOKEN` means `.env` still holds
+  `your_bot_token_here` (or is empty). `start.bat` / `start.sh` validate the value
+  and create `.env` from `.env.example` when the file is missing.
 - Confirm Node.js version is recent enough
 - Run `npm install` again if dependencies are missing
+- On npm 12+, if music fails or the database errors at startup, check
+  `npm install-scripts ls`; approve and rebuild as described in the install step
 
 ### Slash commands are missing
 

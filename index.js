@@ -88,7 +88,7 @@ acquireSingleInstanceLock();
   const missing = REQUIRED.filter((k) => !process.env[k]);
   if (missing.length > 0) {
     console.error(
-      `\x1b[31m❌ Missing required environment variables: ${missing.join(', ')}\nPlease set them in your .env file.\x1b[0m`
+      `\x1b[31m❌ Missing required environment variables: ${missing.join(', ')}\nPlease set them in ${path.join(__dirname, '.env')}\x1b[0m`
     );
     process.exit(1);
   }

@@ -44,11 +44,10 @@ if "%ACTION%"=="restart" goto :do_restart
 call :resolve_node
 if errorlevel 1 goto :no_node
 
-if not exist ".env" if not defined DISCORD_TOKEN (
-  echo [start] .env not found. Copy .env.example to .env and set DISCORD_TOKEN first:
-  echo         copy .env.example .env
-  goto :fail
-)
+REM .env: created from .env.example when missing, and DISCORD_TOKEN is validated
+REM (a copied example passes a plain existence check but fails at login).
+"%NODE_BIN%" "scripts\check-env.js" --env-only
+if errorlevel 1 goto :fail
 
 if not exist "node_modules\" (
   echo [start] Installing npm dependencies...
@@ -58,6 +57,9 @@ if not exist "node_modules\" (
     goto :fail
   )
 )
+
+REM Native/binary dependencies: warns when npm skipped their install scripts.
+"%NODE_BIN%" "scripts\check-env.js"
 
 if "%ACTION%"=="pm2" goto :do_pm2
 if "%ACTION%"=="bg" goto :do_bg
