@@ -24,6 +24,7 @@
 const {
   rateLimiter,
   authenticate,
+  requireScope,
   requireGuildAccess,
   asyncHandler,
   errorHandler,
@@ -167,7 +168,7 @@ function registerPublicApiRoutes(app, client) {
   });
 
   // ── Bot-level endpoints (auth required) ────────────────────────────────
-  router.get('/bot/stats', authenticate, (req, res) => {
+  router.get('/bot/stats', authenticate, requireScope('read'), (req, res) => {
     const guilds = client?.guilds?.cache;
     const users = client?.users?.cache;
     const memUsage = process.memoryUsage();
@@ -183,7 +184,7 @@ function registerPublicApiRoutes(app, client) {
     });
   });
 
-  router.get('/bot/guilds', authenticate, (req, res) => {
+  router.get('/bot/guilds', authenticate, requireScope('read'), (req, res) => {
     const guilds = (client?.guilds?.cache || []).map((g) => ({
       id: g.id,
       name: g.name,
@@ -382,7 +383,7 @@ function registerPublicApiRoutes(app, client) {
   });
 
   // ── Error Reporting endpoints (admin scope) ────────────────────────────
-  router.get('/errors', authenticate, (req, res) => {
+  router.get('/errors', authenticate, requireScope('admin'), (req, res) => {
     const days = Math.min(30, Math.max(1, parseInt(req.query.days) || 7));
     const limit = Math.min(500, Math.max(1, parseInt(req.query.limit) || 100));
     const type = req.query.type || null;
@@ -392,13 +393,13 @@ function registerPublicApiRoutes(app, client) {
     res.json({ errors, total: errors.length, days });
   });
 
-  router.get('/errors/stats', authenticate, (req, res) => {
+  router.get('/errors/stats', authenticate, requireScope('admin'), (req, res) => {
     const days = Math.min(30, Math.max(1, parseInt(req.query.days) || 7));
     const stats = errorLogManager.getErrorStats(days);
     res.json(stats);
   });
 
-  router.get('/errors/storage', authenticate, (req, res) => {
+  router.get('/errors/storage', authenticate, requireScope('admin'), (req, res) => {
     const info = errorLogManager.getStorageInfo();
     res.json(info);
   });

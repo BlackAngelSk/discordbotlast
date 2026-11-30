@@ -428,6 +428,55 @@ test('middleware module exports expected functions', () => {
   assertEqual(typeof middleware.errorHandler, 'function');
 });
 
+// ── Route authorization ───────────────────────────────────────────────────
+console.log('\nRoute authorization');
+
+test('bot and error routes enforce API key scopes', async () => {
+  const { Collection } = require('discord.js');
+  const apiKeys = require('../api/apiKeys');
+  const { createPublicApiApp } = require('../api/server');
+  const originalValidate = apiKeys.validate;
+
+  const client = {
+    guilds: { cache: new Collection() },
+    users: { cache: new Collection() },
+    channels: { cache: new Collection() },
+    ws: { ping: 12 },
+    isReady: () => true,
+  };
+  const server = await new Promise((resolve) => {
+    const listener = createPublicApiApp(client).listen(0, '127.0.0.1', () => resolve(listener));
+  });
+  const base = `http://127.0.0.1:${server.address().port}/api/v1`;
+  const asKey = (scopes) => {
+    apiKeys.validate = (key) => (key === 'dbot_test' ? { key, scopes, guildIds: [] } : null);
+  };
+  const get = (route) =>
+    fetch(`${base}${route}`, { headers: { Authorization: 'Bearer dbot_test' } });
+
+  try {
+    asKey(['read']);
+    assertEqual((await get('/bot/stats')).status, 200, 'read key can read bot stats');
+    assertEqual((await get('/bot/guilds')).status, 200, 'read key can list guilds');
+    assertEqual((await get('/errors')).status, 403, 'read key must not read error logs');
+    assertEqual((await get('/errors/stats')).status, 403, 'read key must not read error stats');
+
+    asKey(['moderation']);
+    assertEqual((await get('/bot/stats')).status, 403, 'moderation key must not read bot stats');
+    assertEqual((await get('/bot/guilds')).status, 403, 'moderation key must not list guilds');
+
+    asKey(['admin']);
+    assertEqual((await get('/errors')).status, 200, 'admin key can read error logs');
+    assertEqual((await get('/bot/guilds')).status, 200, 'admin key can list guilds');
+
+    apiKeys.validate = () => null;
+    assertEqual((await get('/bot/guilds')).status, 403, 'invalid key is rejected');
+  } finally {
+    apiKeys.validate = originalValidate;
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 // ── Summary ───────────────────────────────────────────────────────────────
 Promise.all(pending).then(() => {
   console.log(`\n${'═'.repeat(60)}`);
