@@ -60,7 +60,7 @@ module.exports = {
         { name: '😀 Emojis', value: `${emojiCount}`, inline: true },
         {
           name: '🔒 Verification',
-          value: verificationLevels[guild.verificationLevel],
+          value: verificationLevels[guild.verificationLevel] || 'Unknown',
           inline: true,
         },
         { name: '💎 Boost Status', value: `Level ${boostTier}\n${boostCount} Boosts`, inline: true }

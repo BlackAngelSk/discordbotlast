@@ -127,11 +127,14 @@ class CommandHandler {
       return message.reply('❌ This command is disabled in this server.');
     }
 
-    // Master switch from /dashboard → Moderation.
-    if (
-      command.category === 'moderation' &&
-      settingsManager.get(message.guild.id).modEnabled === false
-    ) {
+    // Master switch from /dashboard → Moderation. Most moderation commands do not
+    // declare a category, so fall back to the folder they were loaded from.
+    const commandPath = String(command.__filePath || '')
+      .split(path.sep)
+      .join('/');
+    const isModerationCommand =
+      command.category === 'moderation' || commandPath.includes('/commands/moderation/');
+    if (isModerationCommand && settingsManager.get(message.guild.id).modEnabled === false) {
       return message.reply('❌ Moderation commands are disabled in this server.');
     }
 
