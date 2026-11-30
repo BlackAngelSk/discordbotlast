@@ -203,7 +203,8 @@ module.exports = {
   description: 'Play the classic 2048 puzzle game! Combine tiles to reach 2048.',
   category: 'fun',
   cooldown: 5,
-  execute: async (interaction) => {
+  // Prefix command: the first argument is a Message, not an interaction.
+  execute: async (message) => {
     const game = new Game2048();
 
     const createButtons = () => {
@@ -217,17 +218,15 @@ module.exports = {
       return row;
     };
 
-    await interaction.reply({
+    const board = await message.reply({
       embeds: [game.getEmbed()],
       components: [createButtons()],
     });
 
-    const message = await interaction.fetchReply();
-
-    const collector = message.createMessageComponentCollector({
+    const collector = board.createMessageComponentCollector({
       componentType: ComponentType.Button,
       time: 300000,
-      filter: (buttonInteraction) => buttonInteraction.user.id === interaction.user.id,
+      filter: (buttonInteraction) => buttonInteraction.user.id === message.author.id,
     });
 
     collector.on('collect', async (buttonInteraction) => {
@@ -295,7 +294,7 @@ module.exports = {
               : '🛑 Game ended.';
 
       try {
-        await interaction.editReply({
+        await board.edit({
           embeds: [
             game
               .getEmbed()
