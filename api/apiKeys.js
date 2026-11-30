@@ -12,20 +12,45 @@ const crypto = require('crypto');
 
 const KEYS_FILE = path.join(__dirname, '..', 'data', 'apiKeys.json');
 
+/** @param {string} key */
+function hashKey(key) {
+  return crypto.createHash('sha256').update(key).digest('hex');
+}
+
+/** @param {string} key */
+function previewKey(key) {
+  return `${key.slice(0, 12)}...${key.slice(-4)}`;
+}
+
 class ApiKeyManager {
-  constructor() {
-    /** @type {Map<string, { key: string, name: string, guildIds: string[], scopes: string[], createdAt: string, lastUsedAt: string|null, requestCount: number }>} */
+  /** @param {string} [keysFile] override for tests */
+  constructor(keysFile = KEYS_FILE) {
+    /** @type {string} */
+    this.keysFile = keysFile;
+    /** @type {Map<string, { keyHash: string, preview: string, name: string, guildIds: string[], scopes: string[], createdAt: string, lastUsedAt: string|null, requestCount: number }>} */
     this.keys = new Map();
     this.load();
   }
 
   load() {
+    let migrated = false;
     try {
-      if (fs.existsSync(KEYS_FILE)) {
-        const raw = JSON.parse(fs.readFileSync(KEYS_FILE, 'utf8'));
+      if (fs.existsSync(this.keysFile)) {
+        const raw = JSON.parse(fs.readFileSync(this.keysFile, 'utf8'));
         for (const entry of Object.values(raw)) {
-          this.keys.set(entry.key, {
-            key: entry.key,
+          // Legacy files stored the key itself. Hash it in place and drop it:
+          // a leaked data/apiKeys.json must not hand out working keys.
+          let keyHash = entry.keyHash || null;
+          let preview = entry.preview || null;
+          if (!keyHash && typeof entry.key === 'string') {
+            keyHash = hashKey(entry.key);
+            preview = previewKey(entry.key);
+            migrated = true;
+          }
+          if (!keyHash) continue;
+          this.keys.set(keyHash, {
+            keyHash,
+            preview: preview || 'dbot_********',
             name: entry.name || 'Unnamed',
             guildIds: Array.isArray(entry.guildIds) ? entry.guildIds : [],
             scopes: Array.isArray(entry.scopes) ? entry.scopes : ['read'],
@@ -38,31 +63,34 @@ class ApiKeyManager {
     } catch (err) {
       console.error('Failed to load API keys:', err.message);
     }
+    if (migrated) this.save();
   }
 
   save() {
     try {
-      const dir = path.dirname(KEYS_FILE);
+      const dir = path.dirname(this.keysFile);
       if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, { recursive: true });
       }
       const obj = {};
-      for (const [key, value] of this.keys) {
-        obj[key] = value;
+      for (const [keyHash, value] of this.keys) {
+        obj[keyHash] = value;
       }
-      fs.writeFileSync(KEYS_FILE, JSON.stringify(obj, null, 2), 'utf8');
+      fs.writeFileSync(this.keysFile, JSON.stringify(obj, null, 2), 'utf8');
     } catch (err) {
       console.error('Failed to save API keys:', err.message);
     }
   }
 
   /**
-   * Generate a new API key.
+   * Generate a new API key. The plaintext key is returned once and never stored.
    */
   generateKey(name, guildIds = [], scopes = ['read']) {
     const key = `dbot_${crypto.randomBytes(32).toString('hex')}`;
+    const keyHash = hashKey(key);
     const entry = {
-      key,
+      keyHash,
+      preview: previewKey(key),
       name: name || 'Unnamed',
       guildIds: Array.isArray(guildIds) ? guildIds : [],
       scopes: Array.isArray(scopes) ? scopes : ['read'],
@@ -70,9 +98,9 @@ class ApiKeyManager {
       lastUsedAt: null,
       requestCount: 0,
     };
-    this.keys.set(key, entry);
+    this.keys.set(keyHash, entry);
     this.save();
-    return entry;
+    return { ...entry, key };
   }
 
   /**
@@ -80,7 +108,7 @@ class ApiKeyManager {
    */
   validate(key) {
     if (!key || typeof key !== 'string') return null;
-    const entry = this.keys.get(key);
+    const entry = this.keys.get(hashKey(key));
     if (!entry) return null;
     return entry;
   }
@@ -89,7 +117,7 @@ class ApiKeyManager {
    * Record a usage hit for the key.
    */
   recordUsage(key) {
-    const entry = this.keys.get(key);
+    const entry = this.keys.get(hashKey(key));
     if (entry) {
       entry.lastUsedAt = new Date().toISOString();
       entry.requestCount++;
@@ -119,7 +147,7 @@ class ApiKeyManager {
    * Revoke an API key.
    */
   revoke(key) {
-    const deleted = this.keys.delete(key);
+    const deleted = this.keys.delete(hashKey(key));
     if (deleted) this.save();
     return deleted;
   }
@@ -130,7 +158,7 @@ class ApiKeyManager {
   listKeys() {
     return Array.from(this.keys.values()).map((entry) => ({
       name: entry.name,
-      keyPreview: `${entry.key.slice(0, 12)}...${entry.key.slice(-4)}`,
+      keyPreview: entry.preview,
       guildIds: entry.guildIds,
       scopes: entry.scopes,
       createdAt: entry.createdAt,
@@ -141,3 +169,4 @@ class ApiKeyManager {
 }
 
 module.exports = new ApiKeyManager();
+module.exports.ApiKeyManager = ApiKeyManager;

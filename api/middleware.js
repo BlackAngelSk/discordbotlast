@@ -17,7 +17,8 @@ const rateLimitBuckets = new Map();
  */
 function rateLimiter({ windowMs = 60_000, maxRequests = 60 } = {}) {
   return (req, res, next) => {
-    const key = req.apiKeyData?.key || req.ip;
+    // keyHash is what the manager exposes now; `key` keeps older callers/tests working.
+    const key = req.apiKeyData?.keyHash || req.apiKeyData?.key || req.ip;
     const now = Date.now();
     let bucket = rateLimitBuckets.get(key);
 

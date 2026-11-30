@@ -477,6 +477,39 @@ test('bot and error routes enforce API key scopes', async () => {
   }
 });
 
+// ── API key storage ───────────────────────────────────────────────────────
+console.log('\nAPI key storage');
+
+test('keys are hashed at rest and legacy plaintext files migrate', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { ApiKeyManager } = require('../api/apiKeys');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'apikeys-')), 'keys.json');
+
+  const mgr = new ApiKeyManager(file);
+  const entry = mgr.generateKey('hashed', ['g1'], ['read']);
+  assertTrue(entry.key.startsWith('dbot_'), 'the raw key is returned once');
+
+  const stored = fs.readFileSync(file, 'utf8');
+  assertFalse(stored.includes(entry.key), 'the plaintext key must never be written');
+  assertTrue(stored.includes('keyHash'), 'the file stores a hash');
+
+  assertEqual(mgr.validate(entry.key).name, 'hashed');
+  assertEqual(mgr.validate('dbot_wrong'), null);
+
+  const reloaded = new ApiKeyManager(file);
+  assertEqual(reloaded.validate(entry.key).name, 'hashed');
+  assertTrue(reloaded.revoke(entry.key));
+  assertEqual(reloaded.validate(entry.key), null);
+
+  // A file written by the old code still works and is rewritten without the key.
+  fs.writeFileSync(file, JSON.stringify({ dbot_legacy: { key: 'dbot_legacy', name: 'old' } }));
+  const legacy = new ApiKeyManager(file);
+  assertEqual(legacy.validate('dbot_legacy').name, 'old');
+  assertFalse(fs.readFileSync(file, 'utf8').includes('"key"'), 'legacy key removed');
+});
+
 // ── Summary ───────────────────────────────────────────────────────────────
 Promise.all(pending).then(() => {
   console.log(`\n${'═'.repeat(60)}`);
