@@ -6,7 +6,7 @@ module.exports = {
   name: 'profile',
   description: "View your or another user's profile!",
   usage: '!profile [@user]',
-  aliases: ['p', 'stats'],
+  aliases: ['p'],
   category: 'utility',
   async execute(message, args) {
     try {

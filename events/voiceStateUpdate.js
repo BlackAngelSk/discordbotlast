@@ -9,16 +9,20 @@ module.exports = {
   async execute(oldState, newState, client) {
     try {
       const guildId = newState.guild.id;
-      const userId = newState.member.id;
+      // VoiceState#member is null for members the client has not cached (normal
+      // after a restart); the old code threw here and skipped the whole handler.
+      const member = newState.member ?? oldState.member;
+      if (!member) return;
+      const userId = member.id;
 
       // ── Temp Voice Channels ──────────────────────────────────────────
       // Joined a channel
       if (newState.channelId && newState.channelId !== oldState?.channelId) {
-        await tempVoiceManager.handleJoin(newState.member, newState.channel);
+        await tempVoiceManager.handleJoin(member, newState.channel);
       }
       // Left a channel
       if (oldState.channelId && oldState.channelId !== newState?.channelId) {
-        await tempVoiceManager.handleLeave(oldState.member, oldState.channel);
+        await tempVoiceManager.handleLeave(member, oldState.channel);
       }
       // ────────────────────────────────────────────────────────────────
 
@@ -28,7 +32,7 @@ module.exports = {
         if (!newState.selfDeaf && !newState.selfMute) {
           await voiceRewardsManager.joinVoice(guildId, userId, newState.channelId);
           await activityTracker.startVoiceSession(guildId, userId, newState.channelId);
-          console.log(`🎤 ${newState.member.user.tag} joined voice channel`);
+          console.log(`🎤 ${member.user.tag} joined voice channel`);
         }
       }
 

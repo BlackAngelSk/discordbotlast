@@ -10,7 +10,7 @@ module.exports = {
   name: 'crypto',
   description: 'Check cryptocurrency prices, manage watchlists, and track your portfolio!',
   usage: '!crypto <price|top|info|watch|portfolio|search> [coin]',
-  aliases: ['cr', 'coin', 'coingecko'],
+  aliases: ['cr', 'coingecko'],
   category: 'utility',
   async execute(message, args) {
     try {

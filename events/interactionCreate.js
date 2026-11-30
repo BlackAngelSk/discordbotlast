@@ -126,18 +126,30 @@ module.exports = {
 
           const added = [];
           const removed = [];
+          const failed = [];
 
           for (const rId of menuRoleIds) {
             const role = interaction.guild.roles.cache.get(rId);
             if (!role) continue;
             if (selectedRoleIds.includes(rId)) {
               if (!interaction.member.roles.cache.has(rId)) {
-                await interaction.member.roles.add(role, 'Role menu selection').catch(() => {});
-                added.push(role.name);
+                try {
+                  await interaction.member.roles.add(role, 'Role menu selection');
+                  added.push(role.name);
+                } catch (error) {
+                  // Hierarchy / missing ManageRoles: say so instead of claiming success.
+                  console.error(`Role menu: could not add ${role.name}:`, error.message);
+                  failed.push(role.name);
+                }
               }
             } else if (interaction.member.roles.cache.has(rId)) {
-              await interaction.member.roles.remove(role, 'Role menu deselection').catch(() => {});
-              removed.push(role.name);
+              try {
+                await interaction.member.roles.remove(role, 'Role menu deselection');
+                removed.push(role.name);
+              } catch (error) {
+                console.error(`Role menu: could not remove ${role.name}:`, error.message);
+                failed.push(role.name);
+              }
             }
           }
 
@@ -145,6 +157,8 @@ module.exports = {
           if (added.length) lines.push(`✅ Added: ${added.map((r) => `**${r}**`).join(', ')}`);
           if (removed.length)
             lines.push(`🗑️ Removed: ${removed.map((r) => `**${r}**`).join(', ')}`);
+          if (failed.length)
+            lines.push(`⚠️ Could not update: ${failed.map((r) => `**${r}**`).join(', ')}`);
           if (!lines.length) lines.push('No changes made.');
 
           return interaction.editReply(lines.join('\n'));

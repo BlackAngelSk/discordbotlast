@@ -53,20 +53,22 @@ module.exports = {
 
       // Raid protection checks
       const raidSettings = raidProtectionManager.getSettings(member.guild.id);
+
+      // Lockdown is a manual switch from /dashboard → Safety. Enforce it even when
+      // automatic raid protection is off — the panel promised the server was locked.
+      if (raidProtectionManager.isLocked(member.guild.id)) {
+        try {
+          await member.kick('Server is in lockdown mode');
+          console.log(`🛡️ Kicked ${member.user.tag} - server locked`);
+          return;
+        } catch (error) {
+          console.error('Error kicking during lockdown:', error);
+        }
+      }
+
       if (raidSettings.enabled) {
         // Log the join
         await raidProtectionManager.logJoin(member.guild.id, member.id);
-
-        // Check if server is locked
-        if (raidProtectionManager.isLocked(member.guild.id)) {
-          try {
-            await member.kick('Server is in lockdown mode');
-            console.log(`🛡️ Kicked ${member.user.tag} - server locked`);
-            return;
-          } catch (error) {
-            console.error('Error kicking during lockdown:', error);
-          }
-        }
 
         // Check account age
         if (raidSettings.accountAgeRequired > 0) {

@@ -283,6 +283,7 @@ const SETTINGS = {
       label: 'Logging',
       hint: 'Toggle the audit-log system.',
       emoji: '📜',
+      read: (g) => settingsManager.get(g).loggingEnabled !== false,
     },
     {
       key: 'loggingChannel',
@@ -316,8 +317,9 @@ const SETTINGS = {
       key: 'modEnabled',
       kind: 'toggle',
       label: 'Moderation',
-      hint: 'Toggle the moderation system.',
+      hint: 'Toggle moderation commands for this server.',
       emoji: '🛡️',
+      read: (g) => settingsManager.get(g).modEnabled !== false,
     },
     {
       key: 'modLogChannel',
@@ -1157,25 +1159,38 @@ function buildPickerRow(guild, s, token) {
     const menu = new RoleSelectMenuBuilder().setCustomId(`setup:role:__cat__:${s.key}:${token}`);
     return new ActionRowBuilder().addComponents(menu);
   }
+  const wantsCategory = s.kind === 'category';
+  const all = guild.channels.cache
+    .filter((/** @type {any} */ c) =>
+      wantsCategory ? c.type === ChannelType.GuildCategory : c.type === ChannelType.GuildText
+    )
+    .sort((/** @type {any} */ a, /** @type {any} */ b) => a.position - b.position);
+
+  // A select menu holds 25 options; without an escape hatch every channel past
+  // that was unselectable. Reserve the last slot for a manual entry.
+  const MAX_OPTIONS = 25;
+  const capped = all.size > MAX_OPTIONS;
+  const options = all
+    .first(capped ? MAX_OPTIONS - 1 : MAX_OPTIONS)
+    .map((/** @type {any} */ c) =>
+      new StringSelectMenuOptionBuilder()
+        .setLabel(c.name)
+        .setValue(c.id)
+        .setDescription(`#${c.name} · ${c.id}`)
+    );
+  if (capped) {
+    options.push(
+      new StringSelectMenuOptionBuilder()
+        .setLabel('⌨️ Set by ID or name…')
+        .setValue('__manual__')
+        .setDescription(`Showing ${MAX_OPTIONS - 1} of ${all.size} — enter the rest manually`)
+    );
+  }
+
   const menu = new StringSelectMenuBuilder()
     .setCustomId(`setup:${s.kind}:__cat__:${s.key}:${token}`)
-    .setPlaceholder(`Choose a ${s.kind === 'category' ? 'category' : 'channel'}…`)
-    .addOptions(
-      guild.channels.cache
-        .filter((/** @type {any} */ c) =>
-          s.kind === 'category'
-            ? c.type === ChannelType.GuildCategory
-            : c.type === ChannelType.GuildText
-        )
-        .sort((/** @type {any} */ a, /** @type {any} */ b) => a.position - b.position)
-        .first(/** @type {any} */ 25)
-        .map((/** @type {any} */ c) =>
-          new StringSelectMenuOptionBuilder()
-            .setLabel(c.name)
-            .setValue(c.id)
-            .setDescription(`#${c.name} · ${c.id}`)
-        )
-    );
+    .setPlaceholder(`Choose a ${wantsCategory ? 'category' : 'channel'}…`)
+    .addOptions(options);
   return new ActionRowBuilder().addComponents(menu);
 }
 
@@ -1418,17 +1433,16 @@ async function saveSetting(interaction, category, key, value) {
       console.warn(`[setup] slow write: ${catId}/${key} took ${writeMs} ms`);
     }
 
-    // Welcome / leave: sync welcomeChannel/leaveChannel to welcomeMessageManager.
-    if (key === 'welcomeChannel' || key === 'leaveChannel') {
+    // Welcome: keep an EXISTING embed config pointed at the chosen channel.
+    // Creating one here (enabled: true, default text) silently switched the guild
+    // from settings.welcomeMessage to the embed default and made the welcome
+    // toggle unable to turn welcomes off. The leave channel lives in
+    // settingsManager and is read by guildMemberRemove — no sync needed.
+    if (key === 'welcomeChannel') {
       const wm = /** @type {any} */ (interaction.client)?.welcomeMessageManager;
-      if (wm) {
-        const cfg = wm.getWelcomeConfig(guildId) || {};
-        const isLeave = catId === 'leave';
-        await wm.setWelcomeConfig(guildId, {
-          ...cfg,
-          enabled: cfg.enabled !== undefined ? cfg.enabled : true,
-          channelId: isLeave ? cfg.channelId : String(value || cfg.channelId || ''),
-        });
+      const cfg = wm?.getWelcomeConfig(guildId);
+      if (wm && cfg) {
+        await wm.setWelcomeConfig(guildId, { ...cfg, channelId: String(value || '') });
       }
     }
 
@@ -1787,6 +1801,61 @@ async function categoryLoop(interaction, categoryId, token, options = {}) {
     if ((kind === 'channel' || kind === 'category') && s) {
       if (collected.isStringSelectMenu()) {
         const value = collected.values && collected.values[0] ? collected.values[0] : null;
+
+        // Escape hatch for servers with more channels than a select menu can hold.
+        if (value === '__manual__') {
+          const modalCustomId = `setup:chanid:${encC(catId)}:${key}:${token}`;
+          const modal = new ModalBuilder()
+            .setCustomId(modalCustomId)
+            .setTitle(`Set ${s.label}`.slice(0, 45))
+            .addComponents(
+              /** @type {any} */ (
+                new ActionRowBuilder().addComponents(
+                  new TextInputBuilder()
+                    .setCustomId('value')
+                    .setLabel('Channel ID or exact name')
+                    .setStyle(TextInputStyle.Short)
+                    .setRequired(true)
+                    .setMaxLength(100)
+                )
+              )
+            );
+          await collected.showModal(modal);
+          const submit = await awaitModal(collected, modalCustomId, userId);
+          if (!submit) continue;
+
+          const raw = String(submit.fields.getTextInputValue('value') || '').trim();
+          const wanted = raw.replace(/[<#>]/g, '');
+          const wantType =
+            s.kind === 'category' ? ChannelType.GuildCategory : ChannelType.GuildText;
+          const found =
+            guild.channels.cache.get(wanted) ||
+            guild.channels.cache.find(
+              (/** @type {any} */ c) =>
+                c.name.toLowerCase() === wanted.toLowerCase() && c.type === wantType
+            ) ||
+            (await guild.channels.fetch(wanted).catch(() => null));
+
+          if (!found || found.type !== wantType) {
+            await submit
+              .reply({
+                content: `❌ No matching channel found for \`${raw}\`.`,
+                flags: MessageFlags.Ephemeral,
+              })
+              .catch(() => {});
+            continue;
+          }
+
+          const okManual = await saveSetting(submit, catId, key, found.id);
+          if (okManual) {
+            const rcManual = renderCategory(guild, catId, token);
+            await submit
+              .editReply({ embeds: [rcManual.embed], components: rcManual.components })
+              .catch(() => {});
+          }
+          continue;
+        }
+
         const ok = await saveSetting(collected, catId, key, value);
         if (ok) {
           const rc = renderCategory(guild, catId, token);

@@ -5,7 +5,7 @@ module.exports = {
   name: 'botprefix',
   description: 'Change the bot prefix for this server (Admin only)',
   usage: '!botprefix <new_prefix>',
-  aliases: ['prefix', 'setprefix'],
+  aliases: ['setprefix'],
   category: 'admin',
   async execute(message, args) {
     try {

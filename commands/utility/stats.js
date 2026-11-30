@@ -5,7 +5,7 @@ module.exports = {
   name: 'stats',
   description: 'View server statistics!',
   usage: '!stats [users/channels/activity]',
-  aliases: ['serverstats', 'activity'],
+  aliases: ['activity'],
   category: 'utility',
   async execute(message, args) {
     try {

@@ -3,7 +3,7 @@ const gameStatsManager = require('../../utils/gameStatsManager');
 
 module.exports = {
   name: 'gamestats',
-  aliases: ['stats', 'gstats'],
+  aliases: ['gstats'],
   description: 'View your minigame statistics',
   async execute(message, args) {
     const targetUser = message.mentions.users.first() || message.author;

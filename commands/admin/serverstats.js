@@ -7,7 +7,7 @@ module.exports = {
   name: 'serverstats',
   description: 'View server statistics (Admin only)',
   usage: '!serverstats',
-  aliases: ['stats', 'guildstats'],
+  aliases: ['guildstats'],
   category: 'admin',
   async execute(message, args) {
     try {

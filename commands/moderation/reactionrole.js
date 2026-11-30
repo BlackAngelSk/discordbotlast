@@ -5,7 +5,7 @@ module.exports = {
   name: 'reactionrole',
   description: 'Set up reaction roles for a message!',
   usage: '!reactionrole <message_id> <emoji> <@role>',
-  aliases: ['rr', 'reactrole'],
+  aliases: ['reactrole'],
   category: 'moderation',
   async execute(message, args) {
     try {

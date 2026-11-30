@@ -127,6 +127,14 @@ class CommandHandler {
       return message.reply('❌ This command is disabled in this server.');
     }
 
+    // Master switch from /dashboard → Moderation.
+    if (
+      command.category === 'moderation' &&
+      settingsManager.get(message.guild.id).modEnabled === false
+    ) {
+      return message.reply('❌ Moderation commands are disabled in this server.');
+    }
+
     const requiredRoleId = commandPermissionsManager.getRequiredRole(
       message.guild.id,
       baseCommandName

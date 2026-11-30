@@ -63,6 +63,9 @@ function getLoggingChannelSync(guildId) {
 // Send log to channel
 async function sendLog(guildId, embed, client) {
   try {
+    // The dashboard's Logging toggle used to persist a key nothing read.
+    if (settingsManager.get(guildId).loggingEnabled === false) return;
+
     const channelId = await getLoggingChannel(guildId);
 
     if (!channelId) {
