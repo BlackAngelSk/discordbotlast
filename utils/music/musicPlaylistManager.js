@@ -5,10 +5,35 @@
 
 const fs = require('fs').promises;
 const path = require('path');
+const { randomUUID } = require('crypto');
 
 class MusicPlaylistManager {
   constructor() {
     this.dataFile = path.join(__dirname, '..', '..', 'data', 'playlists.json');
+    // Every mutator is a read-modify-write of the whole file. Without a queue two
+    // concurrent commands both read the same snapshot and the later write silently
+    // drops the earlier change.
+    this.writeQueue = Promise.resolve();
+  }
+
+  /**
+   * Run a read-modify-write cycle with exclusive access to the data file.
+   * @param {(data: Record<string, any[]>) => any} mutator
+   * @returns {Promise<any>} whatever the mutator returned
+   */
+  mutate(mutator) {
+    const run = this.writeQueue.then(async () => {
+      const data = JSON.parse(await fs.readFile(this.dataFile, 'utf-8'));
+      const result = await mutator(data);
+      await fs.writeFile(this.dataFile, JSON.stringify(data, null, 2));
+      return result;
+    });
+    // Keep the chain usable after a failure; the caller still sees the rejection.
+    this.writeQueue = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
   }
 
   async init() {
@@ -20,76 +45,68 @@ class MusicPlaylistManager {
   }
 
   async createPlaylist(userId, name, description = '') {
-    const data = JSON.parse(await fs.readFile(this.dataFile, 'utf-8'));
+    return this.mutate((data) => {
+      const playlist = {
+        id: randomUUID(),
+        userId,
+        name,
+        description,
+        songs: [],
+        created: new Date(),
+        updated: new Date(),
+        public: false,
+      };
 
-    const playlist = {
-      id: Date.now().toString(),
-      userId,
-      name,
-      description,
-      songs: [],
-      created: new Date(),
-      updated: new Date(),
-      public: false,
-    };
-
-    if (!data[userId]) data[userId] = [];
-    data[userId].push(playlist);
-
-    await fs.writeFile(this.dataFile, JSON.stringify(data, null, 2));
-    return playlist;
+      if (!data[userId]) data[userId] = [];
+      data[userId].push(playlist);
+      return playlist;
+    });
   }
 
   async addSongToPlaylist(userId, playlistId, song) {
-    const data = JSON.parse(await fs.readFile(this.dataFile, 'utf-8'));
+    return this.mutate((data) => {
+      if (!data[userId]) return null;
 
-    if (!data[userId]) return null;
+      const playlist = data[userId].find((p) => p.id === playlistId);
+      if (!playlist) return null;
 
-    const playlist = data[userId].find((p) => p.id === playlistId);
-    if (!playlist) return null;
+      const songData = {
+        id: randomUUID(),
+        title: song.title,
+        url: song.url,
+        duration: song.duration,
+        addedBy: userId,
+        addedAt: new Date(),
+      };
 
-    const songData = {
-      id: Date.now().toString(),
-      title: song.title,
-      url: song.url,
-      duration: song.duration,
-      addedBy: userId,
-      addedAt: new Date(),
-    };
-
-    playlist.songs.push(songData);
-    playlist.updated = new Date();
-
-    await fs.writeFile(this.dataFile, JSON.stringify(data, null, 2));
-    return songData;
+      playlist.songs.push(songData);
+      playlist.updated = new Date();
+      return songData;
+    });
   }
 
   async removeSongFromPlaylist(userId, playlistId, songId) {
-    const data = JSON.parse(await fs.readFile(this.dataFile, 'utf-8'));
+    return this.mutate((data) => {
+      if (!data[userId]) return false;
 
-    if (!data[userId]) return false;
+      const playlist = data[userId].find((p) => p.id === playlistId);
+      if (!playlist) return false;
 
-    const playlist = data[userId].find((p) => p.id === playlistId);
-    if (!playlist) return false;
-
-    const initialLength = playlist.songs.length;
-    playlist.songs = playlist.songs.filter((s) => s.id !== songId);
-    playlist.updated = new Date();
-
-    await fs.writeFile(this.dataFile, JSON.stringify(data, null, 2));
-    return playlist.songs.length < initialLength;
+      const initialLength = playlist.songs.length;
+      playlist.songs = playlist.songs.filter((s) => s.id !== songId);
+      playlist.updated = new Date();
+      return playlist.songs.length < initialLength;
+    });
   }
 
   async deletePlaylist(userId, playlistId) {
-    const data = JSON.parse(await fs.readFile(this.dataFile, 'utf-8'));
+    return this.mutate((data) => {
+      if (!data[userId]) return false;
 
-    if (!data[userId]) return false;
-
-    const initialLength = data[userId].length;
-    data[userId] = data[userId].filter((p) => p.id !== playlistId);
-
-    await fs.writeFile(this.dataFile, JSON.stringify(data, null, 2));
-    return data[userId].length < initialLength;
+      const initialLength = data[userId].length;
+      data[userId] = data[userId].filter((p) => p.id !== playlistId);
+      return data[userId].length < initialLength;
+    });
   }
 
   async getPlaylist(userId, playlistId) {
@@ -105,18 +122,16 @@ class MusicPlaylistManager {
   }
 
   async makePlaylistPublic(userId, playlistId, isPublic = true) {
-    const data = JSON.parse(await fs.readFile(this.dataFile, 'utf-8'));
+    return this.mutate((data) => {
+      if (!data[userId]) return null;
 
-    if (!data[userId]) return null;
+      const playlist = data[userId].find((p) => p.id === playlistId);
+      if (!playlist) return null;
 
-    const playlist = data[userId].find((p) => p.id === playlistId);
-    if (!playlist) return null;
-
-    playlist.public = isPublic;
-    playlist.updated = new Date();
-
-    await fs.writeFile(this.dataFile, JSON.stringify(data, null, 2));
-    return playlist;
+      playlist.public = isPublic;
+      playlist.updated = new Date();
+      return playlist;
+    });
   }
 
   async getPublicPlaylists(limit = 10) {
