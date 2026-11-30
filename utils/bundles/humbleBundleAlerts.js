@@ -189,9 +189,16 @@ class HumbleBundleAlertsManager {
           continue;
         }
 
+        // Snapshot the state BEFORE diff() mutates it: the new state is only
+        // committed once the messages actually reached the channel — otherwise a
+        // deleted channel or a missing Send Messages permission silently eats the
+        // alert forever (the bundle is "seen" but was never posted).
+        const seenBefore = JSON.parse(JSON.stringify(config.seen || {}));
         const { fresh, ended } = this.diff(config, result.bundles);
+        const nextSeen = config.seen;
 
         config.lastCheckedAt = new Date().toISOString();
+        config.seen = seenBefore;
         await this.save();
 
         if (fresh.length === 0 && ended.length === 0) continue;
@@ -204,12 +211,15 @@ class HumbleBundleAlertsManager {
           continue;
         }
 
+        const posted = new Set();
+        const removed = new Set();
         try {
           // One message per bundle: the id is stored so the message can be
           // removed from the channel when that bundle ends.
           for (const bundle of fresh.slice(0, MAX_NEW_PER_POLL)) {
             const message = await channel.send(this.buildBundleEmbed(bundle));
-            const entry = config.seen[bundle.slug];
+            posted.add(bundle.slug);
+            const entry = nextSeen[bundle.slug];
             if (entry && message?.id) entry.messageId = message.id;
           }
 
@@ -221,15 +231,26 @@ class HumbleBundleAlertsManager {
 
           const undeletable = [];
           for (const entry of ended) {
-            const removed = await this.deleteAnnouncement(channel, entry);
-            if (!removed) undeletable.push(entry);
+            const deleted = await this.deleteAnnouncement(channel, entry);
+            if (deleted) removed.add(entry.slug);
+            else undeletable.push(entry);
           }
 
           if (undeletable.length > 0) await channel.send(this.buildEndedPayload(undeletable));
 
+          config.seen = nextSeen;
           config.lastPostedAt = new Date().toISOString();
           await this.save();
         } catch (error) {
+          // Keep only what reached the channel: posted bundles stay seen, the rest
+          // (and any ended bundle whose message is still there) is retried later.
+          const committed = { ...seenBefore };
+          for (const slug of posted) {
+            if (nextSeen[slug]) committed[slug] = nextSeen[slug];
+          }
+          for (const slug of removed) delete committed[slug];
+          config.seen = committed;
+          await this.save();
           console.error(
             `[humblebundle] guild ${guildId}: could not post alerts — ${error.message || error}`
           );

@@ -379,6 +379,74 @@ test('getStatus summarises tracking state', () => {
   assert.strictEqual(manager.getStatus('unknown'), null);
 });
 
+// ============================================================
+console.log('\n=== delivery failures ===');
+// ============================================================
+
+test('poll keeps a bundle unseen when the channel rejects the message', async () => {
+  const manager = makeManager();
+  const { client, sent } = makeClient();
+  const channel = client.channels.cache.get('chan-1');
+  const realSend = channel.send;
+  let fail = true;
+  channel.send = async (payload) => {
+    if (fail) throw new Error('Missing Permissions');
+    return realSend(payload);
+  };
+
+  manager.client = client;
+  manager.fetcher = async () => ({
+    bundles: [makeBundle('alpha')],
+    fetchedAt: new Date().toISOString(),
+  });
+  manager.data.guilds['guild-1'] = {
+    channelId: 'chan-1',
+    types: ['games'],
+    enabled: true,
+    seen: {},
+  };
+
+  await manager.poll();
+  assert.strictEqual(sent.length, 0);
+  assert.strictEqual(
+    manager.getGuildConfig('guild-1').seen.alpha,
+    undefined,
+    'a bundle that never reached the channel must not be marked as seen'
+  );
+
+  fail = false;
+  await manager.poll();
+  assert.strictEqual(sent.length, 1, 'the alert is retried on the next poll');
+  assert.ok(manager.getGuildConfig('guild-1').seen.alpha.messageId);
+});
+
+test('poll does not consume alerts when the channel is gone', async () => {
+  const manager = makeManager();
+  const { client, sent } = makeClient();
+  client.channels.fetch = async () => {
+    throw new Error('Unknown Channel');
+  };
+  manager.client = client;
+  manager.fetcher = async () => ({
+    bundles: [makeBundle('alpha')],
+    fetchedAt: new Date().toISOString(),
+  });
+  manager.data.guilds['guild-1'] = {
+    channelId: 'deleted-channel',
+    types: ['games'],
+    enabled: true,
+    seen: {},
+  };
+
+  await manager.poll();
+  assert.strictEqual(sent.length, 0);
+  assert.strictEqual(manager.getGuildConfig('guild-1').seen.alpha, undefined);
+
+  manager.getGuildConfig('guild-1').channelId = 'chan-1';
+  await manager.poll();
+  assert.strictEqual(sent.length, 1, 'posting resumes once the channel is usable');
+});
+
 queue.then(() => {
   console.log(`\n${'='.repeat(50)}`);
   console.log(`Results: ${passed} passed, ${failed} failed, ${passed + failed} total`);
