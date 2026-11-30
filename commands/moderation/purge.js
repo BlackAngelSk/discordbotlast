@@ -24,7 +24,8 @@ module.exports = {
 
     try {
       // Delete messages (includes the command message)
-      const deleted = await message.channel.bulkDelete(amount + 1, true);
+      // bulkDelete accepts at most 100 ids; the command message counts too.
+      const deleted = await message.channel.bulkDelete(Math.min(amount, 99) + 1, true);
 
       const reply = await message.channel.send(
         `✅ Successfully deleted **${deleted.size - 1}** messages.`

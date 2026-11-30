@@ -25,24 +25,10 @@ module.exports = {
           return message.reply('❌ Please specify a channel! Usage: `!starboard set #starboard`');
         }
 
-        // Store starboard channel in settings
-        const settingsPath = require('path').join(__dirname, '..', '..', 'data', 'settings.json');
-        const fs = require('fs').promises;
-
-        let settings = {};
-        try {
-          const data = await fs.readFile(settingsPath, 'utf8');
-          settings = JSON.parse(data);
-        } catch (error) {
-          settings = {};
-        }
-
-        if (!settings[message.guild.id]) {
-          settings[message.guild.id] = {};
-        }
-
-        settings[message.guild.id].starboardChannel = channel.id;
-        await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2));
+        // Store through settingsManager: writing data/settings.json directly was
+        // overwritten by the manager's in-memory map on the next settings save.
+        const settingsManager = require('../../utils/settingsManager');
+        await settingsManager.set(message.guild.id, 'starboardChannel', channel.id);
 
         const embed = new EmbedBuilder()
           .setColor(0x57f287)
@@ -55,21 +41,8 @@ module.exports = {
       }
 
       if (action === 'remove') {
-        const settingsPath = require('path').join(__dirname, '..', '..', 'data', 'settings.json');
-        const fs = require('fs').promises;
-
-        let settings = {};
-        try {
-          const data = await fs.readFile(settingsPath, 'utf8');
-          settings = JSON.parse(data);
-        } catch (error) {
-          settings = {};
-        }
-
-        if (settings[message.guild.id]) {
-          delete settings[message.guild.id].starboardChannel;
-          await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2));
-        }
+        const settingsManager = require('../../utils/settingsManager');
+        await settingsManager.set(message.guild.id, 'starboardChannel', null);
 
         const embed = new EmbedBuilder()
           .setColor(0xed4245)

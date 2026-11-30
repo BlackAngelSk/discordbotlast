@@ -93,6 +93,16 @@ module.exports = {
 
         return message.reply({ embeds: [confirmEmbed] });
       }
+
+      if (action === 'close') {
+        return message.reply(
+          '🔒 Close a ticket from inside its channel with the **Close Ticket** button — it builds the transcript and removes the channel.'
+        );
+      }
+
+      return message.reply(
+        `❌ Unknown action \`${action}\`. Usage: \`!ticket setup\` (close is handled by the ticket button).`
+      );
     } catch (error) {
       console.error('Error in ticket command:', error);
       message.reply('❌ An error occurred!');

@@ -79,7 +79,8 @@ module.exports = {
 
         let description = '';
         commandList.forEach((cmd) => {
-          description += `**!${cmd}** - ${commands[cmd].substring(0, 50)}${commands[cmd].length > 50 ? '...' : ''}\n`;
+          const response = String(commands[cmd].response || '');
+          description += `**!${cmd}** - ${response.substring(0, 50)}${response.length > 50 ? '...' : ''}\n`;
         });
 
         const embed = new EmbedBuilder()

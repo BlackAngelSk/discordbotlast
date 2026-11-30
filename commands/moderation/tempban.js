@@ -53,8 +53,10 @@ module.exports = {
     const duration = parseDuration(args[1]);
     if (!duration) return message.reply('❌ Invalid duration. Examples: `10m`, `1h`, `2d`, `1w`');
 
-    const MAX_DURATION = 28 * 24 * 60 * 60 * 1000; // 28 days
-    if (duration > MAX_DURATION) return message.reply('❌ Maximum temp-ban duration is 28 days.');
+    // Node timers clamp delays above 2^31-1 ms (~24.8 days) to 1 ms, which would
+    // unban the member immediately.
+    const MAX_DURATION = 24 * 24 * 60 * 60 * 1000; // 24 days
+    if (duration > MAX_DURATION) return message.reply('❌ Maximum temp-ban duration is 24 days.');
 
     const reason = args.slice(2).join(' ') || 'No reason provided';
     const unbanAt = Date.now() + duration;

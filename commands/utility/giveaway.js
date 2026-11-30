@@ -155,6 +155,13 @@ module.exports = {
       return message.reply('❌ Invalid time format! Use format like: 30s, 5m, 1h, 2d');
     }
 
+    // setTimeout clamps anything above 2^31-1 ms (~24.8 days) to 1 ms, ending the
+    // giveaway instantly.
+    const MAX_GIVEAWAY_MS = 24 * 24 * 60 * 60 * 1000;
+    if (duration > MAX_GIVEAWAY_MS) {
+      return message.reply('❌ Giveaways can run for at most 24 days.');
+    }
+
     if (isNaN(winnersCount) || winnersCount < 1) {
       return message.reply('❌ Winners must be a positive number!');
     }
@@ -216,13 +223,17 @@ module.exports.restartGiveaways = async function (client) {
       // End immediately if time already passed
       await endGiveaway(client, giveaway);
     } else {
-      // Schedule to end at the right time
+      // Schedule to end at the right time (clamped: a stored value above the
+      // 32-bit timer cap would otherwise fire after 1 ms).
       updatedGiveaways.push(giveaway);
-      setTimeout(() => {
-        endGiveaway(client, giveaway);
-        const current = loadGiveaways().filter((g) => g.messageId !== giveaway.messageId);
-        saveGiveaways(current);
-      }, timeLeft);
+      setTimeout(
+        () => {
+          endGiveaway(client, giveaway);
+          const current = loadGiveaways().filter((g) => g.messageId !== giveaway.messageId);
+          saveGiveaways(current);
+        },
+        Math.min(timeLeft, 24 * 24 * 60 * 60 * 1000)
+      );
     }
   }
 

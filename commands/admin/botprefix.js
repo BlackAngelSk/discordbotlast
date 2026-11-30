@@ -26,8 +26,10 @@ module.exports = {
 
       const settings = settingsManager.get(message.guildId) || {};
       const oldPrefix = settings.prefix || '!';
-      settings.prefix = newPrefix;
-      settingsManager.set(message.guildId, settings);
+      // set() is (guildId, key, value); passing the whole settings object as the
+      // key wrote "[object Object]" and normalizeGuildSettings reset prefix from
+      // prefixes[0], so the change was silently discarded.
+      await settingsManager.setPrefixes(message.guildId, [newPrefix]);
 
       const embed = new EmbedBuilder()
         .setColor(0x57f287)
