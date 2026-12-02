@@ -74,3 +74,4 @@ math
 # start.sh --bg artifacts
 bot.pid
 bot.log
+graphify-out/
