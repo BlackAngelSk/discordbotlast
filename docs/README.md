@@ -132,7 +132,7 @@ Owner-only sync controls are available through:
 
 ### Dashboard
 
-There is no web dashboard: run `/dashboard` in Discord for settings, economy (balances, shop items, global board), safety actions, server builder, insights, community, live alerts and — for the bot owner — the owner panel. No OAuth app, web port or session secret is involved.
+There is no web dashboard: run `/dashboard` in Discord for settings, economy (balances, shop items, global board), safety actions, server builder, insights, community, live alerts, Minecraft server status and — for the bot owner — the owner panel. No OAuth app, web port or session secret is involved.
 
 ### Public API
 

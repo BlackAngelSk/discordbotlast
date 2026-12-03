@@ -39,6 +39,12 @@ const suggestionManager = require('../automation/suggestionManager');
 const epicGamesAlertsManager = require('../steam/epicGamesAlertsManager');
 const steamFreeGamesAlertsManager = require('../steam/steamFreeGamesAlertsManager');
 const steamGameUpdatesManager = require('../steam/steamGameUpdatesManager');
+const {
+  minecraftStatusManager,
+  DEFAULT_INTERVAL_MINUTES,
+  MIN_INTERVAL_MINUTES,
+  MAX_INTERVAL_MINUTES,
+} = require('../status/minecraftStatusManager');
 const telegramSyncManager = require('../status/telegramSyncManager');
 const { awaitComponentSafe } = require('./componentAwait');
 const seasonLeaderboardManager = require('../season/seasonLeaderboardManager');
@@ -84,6 +90,7 @@ const CATEGORY_IDS = [
   'tickets',
   'suggestions',
   'alerts',
+  'minecraft',
   'commands',
   'serverprofile',
   'steam',
@@ -106,6 +113,7 @@ const CATEGORY_LABELS = {
   tickets: 'Tickets',
   suggestions: 'Suggestions',
   alerts: 'Alerts (Epic / Steam)',
+  minecraft: 'Minecraft Server',
   commands: 'Custom Commands',
   serverprofile: 'Server Profile',
   steam: 'Steam Deal Filters',
@@ -820,6 +828,84 @@ const SETTINGS = {
       run: async ({ guild, guildId }) => alertTestActions.sendSteamUpdatesTest(guild, guildId),
     },
   ],
+  minecraft: [
+    {
+      key: 'mcEnabled',
+      kind: 'toggle',
+      label: 'Status monitor',
+      hint: 'Post and update a live status card for your Minecraft server.',
+      emoji: '⛏️',
+      read: (g) => minecraftStatusManager.getGuildConfig(g)?.enabled === true,
+      write: async (g, v) => {
+        await minecraftStatusManager.updateMonitorConfig(g, { enabled: !!v });
+      },
+    },
+    {
+      key: 'mcChannel',
+      kind: 'channel',
+      label: 'Status channel',
+      hint: 'Channel that holds the live server card. Empty = disabled.',
+      emoji: '📡',
+      read: (g) => minecraftStatusManager.getGuildConfig(g)?.channelId,
+      write: async (g, v) => {
+        await minecraftStatusManager.updateMonitorConfig(g, { channelId: v || null });
+      },
+    },
+    {
+      key: 'mcAddress',
+      kind: 'string',
+      label: 'Server address',
+      hint: 'Hostname or host:port, e.g. play.example.com:25565.',
+      maxLength: 253,
+      emoji: '🌐',
+      read: (g) => formatMinecraftAddress(minecraftStatusManager.getGuildConfig(g)),
+      write: async (g, v) => {
+        await minecraftStatusManager.updateMonitorConfig(g, { host: String(v || '').trim() });
+      },
+    },
+    {
+      key: 'mcInterval',
+      kind: 'number',
+      label: 'Refresh interval (minutes)',
+      hint: `${MIN_INTERVAL_MINUTES}-${MAX_INTERVAL_MINUTES} minutes between checks.`,
+      min: MIN_INTERVAL_MINUTES,
+      max: MAX_INTERVAL_MINUTES,
+      emoji: '⏱️',
+      read: (g) =>
+        minecraftStatusManager.getGuildConfig(g)?.intervalMinutes || DEFAULT_INTERVAL_MINUTES,
+      write: async (g, v) => {
+        await minecraftStatusManager.updateMonitorConfig(g, { intervalMinutes: Number(v) });
+      },
+    },
+    {
+      key: 'mcCheckNow',
+      kind: 'action',
+      label: 'Check server now',
+      hint: 'Queries the server and refreshes the status card immediately.',
+      emoji: '🧪',
+      run: async ({ guildId }) => {
+        const config = minecraftStatusManager.getGuildConfig(guildId);
+        if (!config?.host || !config?.channelId) {
+          throw new Error('Set the Minecraft server address and status channel first.');
+        }
+
+        const updated = await minecraftStatusManager.refreshGuildStatus(guildId, {
+          force: true,
+        });
+        if (updated?.lastError) {
+          throw new Error(updated.lastError);
+        }
+
+        const address = formatMinecraftAddress(updated) || formatMinecraftAddress(config);
+        if (updated?.lastOnline) {
+          const status = updated.lastGoodStatus || {};
+          return `🟢 **${address}** is online — ${status.playersOnline || 0}/${status.playersMax || 0} players. Status card updated.`;
+        }
+
+        return `🔴 **${address}** is offline right now. Status card updated.`;
+      },
+    },
+  ],
   commands: [
     {
       key: '_commands_list',
@@ -1113,6 +1199,15 @@ function formatValue(value) {
   }
   const s = String(value);
   return s.length > 900 ? `${s.slice(0, 897)}...` : s;
+}
+
+/**
+ * @param {any} config
+ * @returns {string | undefined}
+ */
+function formatMinecraftAddress(config) {
+  if (!config?.host) return undefined;
+  return [config.host, config.port].filter(Boolean).join(':');
 }
 
 /**

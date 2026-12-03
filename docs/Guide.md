@@ -47,7 +47,7 @@ The music system supports queue-based playback with search and URL input. Common
 
 ### Dashboard and Administration
 
-The server dashboard lives in Discord: `/dashboard` opens one ephemeral message with every panel — settings categories, economy (balances, shop items, global board), safety actions, server builder, insights, community and live alerts. The bot owner also gets an owner panel with runtime/storage state and a test notification.
+The server dashboard lives in Discord: `/dashboard` opens one ephemeral message with every panel — settings categories, economy (balances, shop items, global board), safety actions, server builder, insights, community, live alerts and Minecraft server status. The bot owner also gets an owner panel with runtime/storage state and a test notification.
 
 Typical uses include:
 

@@ -3,7 +3,9 @@ const path = require('path');
 const { EmbedBuilder } = require('discord.js');
 const { fetchMinecraftServerStatus, normalizeMinecraftStatusInput } = require('./minecraftStatus');
 
-const DATA_FILE = path.join(__dirname, '..', '..', 'data', 'minecraftStatusEmbeds.json');
+const DATA_FILE = process.env.MINECRAFT_STATUS_DATA_FILE
+  ? path.resolve(process.env.MINECRAFT_STATUS_DATA_FILE)
+  : path.join(__dirname, '..', '..', 'data', 'minecraftStatusEmbeds.json');
 const DEFAULT_INTERVAL_MINUTES = 5;
 const MIN_INTERVAL_MINUTES = 5;
 const MAX_INTERVAL_MINUTES = 120;
@@ -435,6 +437,7 @@ class MinecraftStatusManager {
       port: port || null,
       intervalMinutes: normalizedInterval,
       enabled: true,
+      userDisabled: false,
       messageId: channelChanged ? null : previous?.messageId || null,
       lastGoodStatus: previous?.lastGoodStatus || null,
       playerSessionTracker: normalizePlayerSessionTracker(previous?.playerSessionTracker),
@@ -445,6 +448,103 @@ class MinecraftStatusManager {
 
     await this.save();
     return this.refreshGuildStatus(guildId, { force: true });
+  }
+
+  /**
+   * Partial config update used by the /setup dashboard. Unlike configureMonitor
+   * this lets an admin set one field at a time (address, channel, interval),
+   * keeps the existing status message, and only enables the monitor once both
+   * the address and the channel are known.
+   *
+   * @param {string} guildId
+   * @param {{ channelId?: string | null, host?: string, port?: number | string | null, intervalMinutes?: number, enabled?: boolean }} patch
+   * @returns {Promise<any>}
+   */
+  async updateMonitorConfig(guildId, patch = {}) {
+    const previous = this.getGuildConfig(guildId);
+    const has = (/** @type {string} */ key) => Object.prototype.hasOwnProperty.call(patch, key);
+
+    const next = {
+      guildId,
+      channelId: previous?.channelId || null,
+      host: previous?.host || '',
+      port: previous?.port ?? null,
+      intervalMinutes: normalizeIntervalMinutes(previous?.intervalMinutes),
+      enabled: previous?.enabled === true,
+      userDisabled: previous?.userDisabled === true,
+      messageId: previous?.messageId || null,
+      lastGoodStatus: previous?.lastGoodStatus || null,
+      lastOnline: previous?.lastOnline ?? null,
+      consecutiveOfflineChecks: Number(previous?.consecutiveOfflineChecks || 0),
+      consecutiveTransientErrors: Number(previous?.consecutiveTransientErrors || 0),
+      playerSessionTracker: normalizePlayerSessionTracker(previous?.playerSessionTracker),
+      lastCheckedAt: previous?.lastCheckedAt || null,
+      lastError: previous?.lastError || null,
+      nextUpdateAt: previous?.nextUpdateAt || null,
+    };
+
+    let addressChanged = false;
+
+    if (has('channelId')) {
+      const channelId = patch.channelId ? String(patch.channelId) : null;
+      if (channelId !== next.channelId) {
+        // The old status message lives in the old channel — post a fresh one.
+        next.messageId = null;
+      }
+      next.channelId = channelId;
+    }
+
+    if (has('host')) {
+      const normalized = normalizeMinecraftStatusInput(patch.host, has('port') ? patch.port : null);
+      if (normalized.error) throw new Error(normalized.error);
+      addressChanged = normalized.host !== next.host || normalized.port !== next.port;
+      next.host = normalized.host;
+      next.port = normalized.port;
+    } else if (has('port')) {
+      const normalized = normalizeMinecraftStatusInput(next.host, patch.port);
+      if (normalized.error) throw new Error(normalized.error);
+      addressChanged = normalized.port !== next.port;
+      next.port = normalized.port;
+    }
+
+    if (has('intervalMinutes')) {
+      next.intervalMinutes = normalizeIntervalMinutes(patch.intervalMinutes);
+    }
+
+    if (typeof patch.enabled === 'boolean') {
+      if (patch.enabled && (!next.host || !next.channelId)) {
+        throw new Error('Set the server address and status channel first.');
+      }
+      next.enabled = patch.enabled;
+      next.userDisabled = !patch.enabled;
+    } else if (next.host && next.channelId && !next.userDisabled) {
+      // First complete setup auto-enables; a deliberate off stays off.
+      next.enabled = true;
+    }
+
+    if (!next.host || !next.channelId) {
+      next.enabled = false;
+    }
+
+    if (addressChanged || has('intervalMinutes')) {
+      // Let the next monitor tick (≤60s) re-check instead of waiting out the
+      // previously scheduled interval.
+      next.nextUpdateAt = null;
+    }
+
+    this.data.guilds[guildId] = next;
+    await this.save();
+
+    if (next.enabled) {
+      this.refreshGuildStatus(guildId, { force: true }).catch((error) => {
+        console.warn(
+          'Minecraft status refresh after config update failed:',
+          error?.message || error
+        );
+      });
+    }
+
+    return next;
   }
 
   async disableMonitor(guildId) {

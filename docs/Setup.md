@@ -158,7 +158,7 @@ Once the bot is online, a recommended setup sequence is:
 
 ## Dashboard and Public API
 
-The web dashboard has been retired. Every panel is available in Discord: run `/dashboard` for settings, economy (balances, shop items, global board), safety actions, server builder, insights, community, live alerts and the owner panel.
+The web dashboard has been retired. Every panel is available in Discord: run `/dashboard` for settings, economy (balances, shop items, global board), safety actions, server builder, insights, community, live alerts, Minecraft server status and the owner panel.
 
 To expose the public REST API, set `PUBLIC_API_ENABLED=true` and optionally `PUBLIC_API_HOST` / `PUBLIC_API_PORT` (default `127.0.0.1:3001`). API keys live in `data/apiKeys.json`; `GET /api/v1/docs` lists the endpoints.
 
