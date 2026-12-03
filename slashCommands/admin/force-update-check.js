@@ -52,15 +52,16 @@ module.exports = {
     }
 
     if (result.status === 'up-to-date') {
-      return interaction.editReply({
-        content: [
-          '✅ No updates found.',
-          `Ref: ${result.ref}`,
-          `Latest: ${result.latestShortSha}`,
-          `Current: ${result.lastAppliedShortSha}`,
-          `Apply update: ${boolLabel(applyUpdate)}`,
-        ].join('\n'),
-      });
+      const lines = [
+        '✅ No updates found.',
+        `Ref: ${result.ref}`,
+        `Latest: ${result.latestShortSha}`,
+        `Current: ${result.lastAppliedShortSha}`,
+        `Apply update: ${boolLabel(applyUpdate)}`,
+      ];
+      if (result.localRelation) lines.push(`Local checkout: ${result.localRelation}`);
+      if (result.message) lines.push(result.message);
+      return interaction.editReply({ content: lines.join('\n') });
     }
 
     if (result.status === 'update-available') {
@@ -82,7 +83,7 @@ module.exports = {
           `Ref: ${result.ref}`,
           `From: ${result.previousShortSha}`,
           `To: ${result.latestShortSha}`,
-          `Restart in: ${result.restartInMs} ms`,
+          `Restart in: ${result.restartInMs} ms (${result.restartMode || 'scheduled'})`,
         ].join('\n'),
       });
     }

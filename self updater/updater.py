@@ -64,6 +64,16 @@ PROTECTED_LOCAL_PATTERNS = {
     "token.txt",
     "tokens.json",
 }
+# redo installs the bot source, never the local runtime state. data/ holds the
+# live economy/moderation JSON and is partly tracked in git, so a blind sync
+# would overwrite user data with the repository snapshot.
+REDO_DEFAULT_EXCLUDES: tuple[str, ...] = (
+    "data/*",
+    "logs/*",
+    "backups/*",
+    "node_modules/*",
+    "coverage/*",
+)
 
 RELEASE_CHANNEL_TAGS: Dict[str, str] = {
     "stable": "latest",
@@ -165,7 +175,14 @@ def _read_pid_file(pid_file: Path) -> Optional[int]:
         raw = pid_file.read_text(encoding="utf-8", errors="ignore").strip()
         if not raw:
             return None
-        return int(raw)
+        try:
+            return int(raw)
+        except ValueError:
+            # The bot writes .discord-bot.lock as JSON ({"pid": 123, ...}).
+            data = json.loads(raw)
+            if isinstance(data, dict) and data.get("pid") is not None:
+                return int(data["pid"])
+            return None
     except Exception:
         return None
 
@@ -1327,11 +1344,19 @@ def redo_fixed_repo(
             token=token,
         )
 
+        if DRY_RUN:
+            _print("[updater] DRY-RUN: skipping archive extraction and file sync")
+            return True
+
         extract_dir = Path(tmp) / "extract"
         extract_dir.mkdir(parents=True, exist_ok=True)
         extracted_root = _extract_asset_to_dir(downloaded, extract_dir)
         if extracted_root is None:
             raise UpdaterError("Failed to extract repository archive")
+
+        effective_excludes = list(REDO_DEFAULT_EXCLUDES)
+        if exclude_patterns:
+            effective_excludes.extend(exclude_patterns)
 
         _print(f"Redo install from https://github.com/{FIXED_REPO}")
         return _sync_directory(
@@ -1340,7 +1365,7 @@ def redo_fixed_repo(
             backup=backup,
             delete_missing=delete_missing,
             include_patterns=include_patterns,
-            exclude_patterns=exclude_patterns,
+            exclude_patterns=effective_excludes,
         )
 
 

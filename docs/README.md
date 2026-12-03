@@ -72,16 +72,18 @@ PUBLIC_API_PORT=3001
 MONGODB_URI=
 MONGODB_DBNAME=discord-bot
 
-AUTO_UPDATE_ENABLED=false
+AUTO_UPDATE_ENABLED=true
 AUTO_UPDATE_REF=main
 AUTO_UPDATE_INTERVAL_SECONDS=900
 AUTO_UPDATE_INITIAL_DELAY_SECONDS=45
 AUTO_UPDATE_RESTART_DELAY_MS=2000
 AUTO_UPDATE_BACKUP=true
 AUTO_UPDATE_DELETE_MISSING=false
-PYTHON_EXE=python3
+PYTHON_EXE=
 GITHUB_TOKEN=
 ```
+
+Auto-update is on by default. Set `AUTO_UPDATE_ENABLED=false` to disable it.
 
 4. Start the bot:
 
@@ -145,11 +147,11 @@ There is no web dashboard: run `/dashboard` in Discord for settings, economy (ba
 
 ### Auto Update
 
-Set `AUTO_UPDATE_ENABLED=true` to let the bot check GitHub for new commits and install updates automatically.
+Auto-update is enabled by default (`AUTO_UPDATE_ENABLED=true`); set it to `false` to disable it. The bot checks GitHub for new commits and installs them automatically.
 
 - The bot compares the latest commit on `AUTO_UPDATE_REF` (default `main`) every `AUTO_UPDATE_INTERVAL_SECONDS`.
 - If a new commit is found, it runs `self updater/updater.py redo --target <project root>`.
-- After a successful update, the bot exits and should be restarted by your process manager (PM2 recommended).
+- After a successful update, the bot restarts itself (or exits so PM2/systemd/Docker can restart it).
 - Optional `GITHUB_TOKEN` helps avoid API rate limits.
 - Keep `AUTO_UPDATE_DELETE_MISSING=false` unless you explicitly want files deleted when missing from GitHub.
 

@@ -88,6 +88,56 @@ class UpdaterTests(unittest.TestCase):
             self.assertFalse((target / "ignore.log").exists())
             self.assertFalse((target / ".env").exists())
 
+    def test_read_pid_file_accepts_plain_and_json(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            plain = Path(td) / "bot.pid"
+            plain.write_text("1234\n", encoding="utf-8")
+            self.assertEqual(updater._read_pid_file(plain), 1234)
+
+            lock = Path(td) / ".discord-bot.lock"
+            lock.write_text(
+                '{"pid": 4321, "startedAt": "2026-12-03T00:00:00.000Z"}',
+                encoding="utf-8",
+            )
+            self.assertEqual(updater._read_pid_file(lock), 4321)
+
+    def test_redo_default_excludes_protect_runtime_data(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = root / "source"
+            target = root / "target"
+            (source / "data").mkdir(parents=True)
+            target.mkdir(parents=True)
+            (source / "index.js").write_text("console.log('new')", encoding="utf-8")
+            (source / "data" / "economy.json").write_text('{"users":{}}', encoding="utf-8")
+            (target / "data").mkdir()
+            (target / "data" / "economy.json").write_text(
+                '{"users":{"live":1}}', encoding="utf-8"
+            )
+
+            changed = updater._sync_directory(
+                source_dir=source,
+                target_dir=target,
+                exclude_patterns=list(updater.REDO_DEFAULT_EXCLUDES),
+            )
+
+            self.assertTrue(changed)
+            self.assertTrue((target / "index.js").exists())
+            self.assertEqual(
+                (target / "data" / "economy.json").read_text(encoding="utf-8"),
+                '{"users":{"live":1}}',
+            )
+
+    def test_redo_dry_run_skips_extraction(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            with unittest.mock.patch.object(updater, "DRY_RUN", True):
+                with unittest.mock.patch.object(
+                    updater, "download_repo_source_archive"
+                ) as download:
+                    changed = updater.redo_fixed_repo(Path(td))
+            self.assertTrue(changed)
+            download.assert_called_once()
+
     # ── download resilience ──────────────────────────────────────────────────
     def test_summarize_error_body_strips_html_and_caps_length(self) -> None:
         page = (

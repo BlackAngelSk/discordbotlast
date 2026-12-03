@@ -2,6 +2,8 @@ const { SlashCommandBuilder, MessageFlags } = require('discord.js');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { resolvePythonExecutable } = require('../../utils/core/autoUpdateManager');
+const { scheduleSelfRestart } = require('../../utils/core/selfRestart');
 
 function truncateOutput(text, maxLength = 1200) {
   if (!text) return 'No output';
@@ -65,8 +67,18 @@ module.exports = {
       });
     }
 
-    const pythonExe = process.env.PYTHON_EXE || 'python3';
-    const updaterArgs = [updaterPath, 'redo', '--target', rootDir, '--ref', ref, '--backup'];
+    const pythonExe = resolvePythonExecutable();
+    const updaterArgs = [
+      updaterPath,
+      '--lock-file',
+      path.join(rootDir, 'data', 'updater.lock'),
+      'redo',
+      '--target',
+      rootDir,
+      '--ref',
+      ref,
+      '--backup',
+    ];
 
     if (deleteMissing) {
       updaterArgs.push('--delete-missing');
@@ -117,9 +129,11 @@ module.exports = {
       });
 
       if (restartAfter) {
-        setTimeout(() => {
-          process.exit(0);
-        }, 1500);
+        try {
+          scheduleSelfRestart({ rootDir, delayMs: 1500 });
+        } catch (error) {
+          console.error(`Force update: failed to schedule restart: ${error.message}`);
+        }
       }
     } catch (error) {
       return interaction.editReply({

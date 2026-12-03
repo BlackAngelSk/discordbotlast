@@ -1,11 +1,15 @@
 const fs = require('fs/promises');
 const path = require('path');
 const https = require('https');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
+const { scheduleSelfRestart } = require('./selfRestart');
 
 const ROOT_DIR = path.join(__dirname, '..', '..');
-const DATA_FILE = path.join(ROOT_DIR, 'data', 'autoUpdateState.json');
+const DATA_FILE = process.env.AUTO_UPDATE_STATE_FILE
+  ? path.resolve(process.env.AUTO_UPDATE_STATE_FILE)
+  : path.join(ROOT_DIR, 'data', 'autoUpdateState.json');
 const UPDATER_PATH = path.join(ROOT_DIR, 'self updater', 'updater.py');
+const UPDATER_LOCK_PATH = path.join(ROOT_DIR, 'data', 'updater.lock');
 const REPO = 'BlackAngelSk/discordbotlast';
 
 function parseBoolean(value, fallback = false) {
@@ -39,15 +43,71 @@ function shortSha(sha) {
   return value ? value.slice(0, 8) : 'none';
 }
 
+/**
+ * Treat the `.env.example` placeholder as "no token" instead of sending it as
+ * a Bearer token, which would make every GitHub API call fail with 401.
+ *
+ * @param {string | undefined} value
+ * @returns {string}
+ */
+function sanitizeGithubToken(value) {
+  const token = String(value || '').trim();
+  if (!token) return '';
+  const lowered = token.toLowerCase();
+  if (
+    lowered.includes('optional') ||
+    lowered.includes('placeholder') ||
+    lowered.includes('your_') ||
+    lowered === 'changeme'
+  ) {
+    return '';
+  }
+  return token;
+}
+
+/**
+ * Resolve a Python 3 interpreter that actually runs on this machine.
+ * Windows often has `py` and no `python3`; some installs only expose `python`.
+ *
+ * @returns {string}
+ */
+function resolvePythonExecutable() {
+  const envExe = String(process.env.PYTHON_EXE || '').trim();
+  if (envExe) {
+    const probe = spawnSync(envExe, ['--version'], {
+      windowsHide: true,
+      timeout: 5000,
+      stdio: 'ignore',
+    });
+    if (!probe.error && probe.status === 0) return envExe;
+    console.warn(`Auto updater: PYTHON_EXE="${envExe}" did not run; trying auto-detection.`);
+  }
+
+  const candidates = process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'];
+  for (const candidate of candidates) {
+    const probe = spawnSync(candidate, ['--version'], {
+      windowsHide: true,
+      timeout: 5000,
+      stdio: 'ignore',
+    });
+    if (!probe.error && probe.status === 0) return candidate;
+  }
+
+  return process.platform === 'win32' ? 'python' : 'python3';
+}
+
 class AutoUpdateManager {
   constructor() {
     this.timer = null;
     this.checkInFlight = false;
     this.started = false;
+    this.scheduleRestart = scheduleSelfRestart;
   }
 
   isEnabled() {
-    return parseBoolean(process.env.AUTO_UPDATE_ENABLED, false);
+    // New installs (see .env.example) auto-update; set AUTO_UPDATE_ENABLED=false
+    // to opt out. An existing .env that predates the flag used to stay silent.
+    return parseBoolean(process.env.AUTO_UPDATE_ENABLED, true);
   }
 
   getRef() {
@@ -75,9 +135,75 @@ class AutoUpdateManager {
   }
 
   getPythonExecutable() {
-    const envExe = String(process.env.PYTHON_EXE || '').trim();
-    if (envExe) return envExe;
-    return process.platform === 'win32' ? 'python' : 'python3';
+    return resolvePythonExecutable();
+  }
+
+  /**
+   * HEAD of the local checkout, when this is a git clone. Used to avoid
+   * reinstalling the same commit (and overwriting uncommitted work) on the
+   * first run after upgrading from a version without update state.
+   *
+   * @returns {string}
+   */
+  getLocalHeadSha() {
+    const result = this.runGit(['rev-parse', 'HEAD']);
+    if (result && result.status === 0) return String(result.stdout || '').trim();
+    return '';
+  }
+
+  /**
+   * @param {string[]} args
+   * @returns {import('child_process').SpawnSyncReturns<string> | null}
+   */
+  runGit(args) {
+    try {
+      return spawnSync('git', args, {
+        cwd: ROOT_DIR,
+        encoding: 'utf8',
+        timeout: 5000,
+        windowsHide: true,
+      });
+    } catch {
+      // Git is optional; release zips do not ship a .git directory.
+      return null;
+    }
+  }
+
+  /**
+   * @param {string} ancestorSha
+   * @param {string} descendantSha
+   * @returns {boolean}
+   */
+  isAncestor(ancestorSha, descendantSha) {
+    const result = this.runGit(['merge-base', '--is-ancestor', ancestorSha, descendantSha]);
+    return Boolean(result && result.status === 0);
+  }
+
+  /**
+   * Compare the local checkout with a remote commit so auto-update never
+   * downgrades work that is ahead of GitHub or overwrites a diverged tree.
+   *
+   * @param {string} remoteSha
+   * @returns {{ relation: 'equal' | 'ahead' | 'behind' | 'diverged' | 'unknown', localSha: string }}
+   */
+  compareLocalToRemote(remoteSha) {
+    const localSha = this.getLocalHeadSha();
+    if (!localSha) return { relation: 'unknown', localSha: '' };
+    if (localSha === remoteSha) return { relation: 'equal', localSha };
+
+    const shallow = this.runGit(['rev-parse', '--is-shallow-repository']);
+    if (shallow && shallow.status === 0 && String(shallow.stdout || '').trim() === 'true') {
+      // A depth-1 clone cannot prove ancestry; let the updater advance it.
+      return { relation: 'behind', localSha };
+    }
+
+    const remoteIsAncestor = this.isAncestor(remoteSha, localSha);
+    const localIsAncestor = this.isAncestor(localSha, remoteSha);
+
+    if (remoteIsAncestor && !localIsAncestor) return { relation: 'ahead', localSha };
+    if (localIsAncestor && !remoteIsAncestor) return { relation: 'behind', localSha };
+    if (remoteIsAncestor && localIsAncestor) return { relation: 'equal', localSha };
+    return { relation: 'diverged', localSha };
   }
 
   async start() {
@@ -93,6 +219,19 @@ class AutoUpdateManager {
       await fs.access(UPDATER_PATH);
     } catch {
       console.warn(`Auto updater: updater script not found at ${UPDATER_PATH}`);
+      return;
+    }
+
+    const pythonExe = this.getPythonExecutable();
+    const pythonProbe = spawnSync(pythonExe, ['--version'], {
+      windowsHide: true,
+      timeout: 5000,
+      stdio: 'ignore',
+    });
+    if (pythonProbe.error || pythonProbe.status !== 0) {
+      console.warn(
+        `Auto updater: Python 3 not found (tried "${pythonExe}"); install Python or set PYTHON_EXE.`
+      );
       return;
     }
 
@@ -139,7 +278,7 @@ class AutoUpdateManager {
   }
 
   fetchRemoteSha(ref) {
-    const token = String(process.env.GITHUB_TOKEN || '').trim();
+    const token = sanitizeGithubToken(process.env.GITHUB_TOKEN);
     const options = {
       hostname: 'api.github.com',
       path: `/repos/${REPO}/commits/${encodeURIComponent(ref)}`,
@@ -196,7 +335,16 @@ class AutoUpdateManager {
 
   runUpdater(ref) {
     const pythonExe = this.getPythonExecutable();
-    const args = [UPDATER_PATH, 'redo', '--target', ROOT_DIR, '--ref', ref];
+    const args = [
+      UPDATER_PATH,
+      '--lock-file',
+      UPDATER_LOCK_PATH,
+      'redo',
+      '--target',
+      ROOT_DIR,
+      '--ref',
+      ref,
+    ];
 
     if (this.getBackupEnabled()) {
       args.push('--backup');
@@ -287,6 +435,50 @@ class AutoUpdateManager {
       const lastAppliedSha = String(state.lastAppliedSha || '').trim();
       const shouldUpdate = !lastAppliedSha || lastAppliedSha !== latestSha;
 
+      if (shouldUpdate) {
+        const { relation, localSha } = this.compareLocalToRemote(latestSha);
+
+        if (relation === 'equal') {
+          await this.writeState({
+            ...nextState,
+            lastAppliedSha: latestSha,
+            lastUpdatedAt: nowIso,
+          });
+          console.log(
+            `Auto updater: local checkout is already at ${latestSha.slice(0, 8)}; nothing to install.`
+          );
+          return {
+            success: true,
+            status: 'up-to-date',
+            trigger,
+            ref,
+            latestSha,
+            latestShortSha: shortSha(latestSha),
+            lastAppliedSha: latestSha,
+            lastAppliedShortSha: shortSha(latestSha),
+          };
+        }
+
+        if (relation === 'ahead' || relation === 'diverged') {
+          console.log(
+            `Auto updater: local checkout is ${relation} of ${ref} (${shortSha(localSha)} vs ${shortSha(latestSha)}); not overwriting it.`
+          );
+          return {
+            success: true,
+            status: 'up-to-date',
+            trigger,
+            ref,
+            latestSha,
+            latestShortSha: shortSha(latestSha),
+            lastAppliedSha,
+            lastAppliedShortSha: shortSha(lastAppliedSha),
+            localRelation: relation,
+            localSha,
+            message: `Local checkout is ${relation} of the remote; auto-update skipped.`,
+          };
+        }
+      }
+
       if (!shouldUpdate) {
         console.log(`Auto updater: no new commits on ${ref} (${latestSha.slice(0, 8)}).`);
         return {
@@ -366,13 +558,19 @@ class AutoUpdateManager {
       });
 
       const delayMs = this.getRestartDelayMs();
-      console.log(
-        `Auto updater: update installed successfully, restarting process in ${delayMs}ms.`
-      );
-
-      setTimeout(() => {
-        process.exit(0);
-      }, delayMs);
+      let restartMode = 'scheduled';
+      try {
+        restartMode = this.scheduleRestart({ rootDir: ROOT_DIR, delayMs, logger: console });
+        console.log(
+          `Auto updater: update installed successfully (${restartMode}), restarting in ${delayMs}ms.`
+        );
+      } catch (error) {
+        restartMode = 'failed';
+        console.error(`Auto updater: update installed but restart failed: ${error.message}`);
+        setTimeout(() => {
+          process.exit(0);
+        }, delayMs);
+      }
 
       return {
         success: true,
@@ -384,6 +582,7 @@ class AutoUpdateManager {
         previousSha: lastAppliedSha,
         previousShortSha: shortSha(lastAppliedSha),
         restartInMs: delayMs,
+        restartMode,
         exitCode: result.exitCode,
         stdout: truncate(result.stdout, 1200),
       };
@@ -401,4 +600,7 @@ class AutoUpdateManager {
   }
 }
 
-module.exports = new AutoUpdateManager();
+const autoUpdateManager = new AutoUpdateManager();
+autoUpdateManager.resolvePythonExecutable = resolvePythonExecutable;
+autoUpdateManager.sanitizeGithubToken = sanitizeGithubToken;
+module.exports = autoUpdateManager;
