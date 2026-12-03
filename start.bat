@@ -50,10 +50,31 @@ if "%ACTION%"=="restart" goto :do_restart
 call :resolve_node
 if errorlevel 1 goto :no_node
 
+if not exist "index.js" (
+  echo [start] index.js is missing - this folder is not a complete bot checkout.
+  echo [start] Re-download the latest ZIP from GitHub or run "self updater\start_updater.bat".
+  goto :fail
+)
+
 REM .env: created from .env.example when missing, and DISCORD_TOKEN is validated
 REM (a copied example passes a plain existence check but fails at login).
-"%NODE_BIN%" "scripts\check-env.js" --env-only
-if errorlevel 1 goto :fail
+if not exist ".env" (
+  if exist ".env.example" (
+    copy /y ".env.example" ".env" >nul 2>nul
+    echo [start] Created .env from .env.example - add DISCORD_TOKEN before starting.
+  )
+)
+if not exist "scripts\check-env.js" (
+  echo [start] scripts\check-env.js is missing - restoring it from GitHub...
+  if not exist "scripts\" mkdir "scripts" >nul 2>nul
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 -Uri 'https://raw.githubusercontent.com/BlackAngelSk/discordbotlast/main/scripts/check-env.js' -OutFile 'scripts\check-env.js' } catch { exit 1 }" >nul 2>nul
+)
+if not exist "scripts\check-env.js" (
+  echo [start] Warning: scripts\check-env.js is missing; skipping environment validation.
+) else (
+  "%NODE_BIN%" "scripts\check-env.js" --env-only
+  if errorlevel 1 goto :fail
+)
 
 if not exist "node_modules\" (
   echo [start] Installing npm dependencies...
@@ -65,7 +86,7 @@ if not exist "node_modules\" (
 )
 
 REM Native/binary dependencies: warns when npm skipped their install scripts.
-"%NODE_BIN%" "scripts\check-env.js"
+if exist "scripts\check-env.js" "%NODE_BIN%" "scripts\check-env.js"
 
 if "%ACTION%"=="pm2" goto :do_pm2
 if "%ACTION%"=="bg" goto :do_bg

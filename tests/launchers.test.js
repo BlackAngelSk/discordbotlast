@@ -1,0 +1,53 @@
+/**
+ * Launcher regressions: the bot must start even when a ZIP download is missing
+ * scripts/check-env.js, but a missing index.js is fatal and must say so.
+ */
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+let passed = 0;
+let failed = 0;
+
+function test(name, fn) {
+  try {
+    fn();
+    console.log(`  ✅ ${name}`);
+    passed += 1;
+  } catch (error) {
+    console.log(`  ❌ ${name}`);
+    console.log(`     ${error.message}`);
+    failed += 1;
+  }
+}
+
+console.log('\n=== Launchers ===');
+
+const startBat = fs.readFileSync(path.join(__dirname, '..', 'start.bat'), 'utf8');
+const startSh = fs.readFileSync(path.join(__dirname, '..', 'start.sh'), 'utf8');
+
+test('start.bat restores a missing scripts/check-env.js before giving up', () => {
+  assert.ok(
+    startBat.includes('if not exist "scripts\\check-env.js"'),
+    'missing check-env is not guarded'
+  );
+  assert.ok(startBat.includes('Invoke-WebRequest'), 'no self-heal download attempt');
+  assert.ok(startBat.includes('skipping environment validation'), 'no warning fallback');
+});
+
+test('start.bat refuses to run an incomplete checkout with a clear message', () => {
+  assert.ok(startBat.includes('if not exist "index.js"'), 'index.js is not preflighted');
+  assert.ok(startBat.includes('not a complete bot checkout'), 'no readable error message');
+  assert.ok(startBat.includes('\r\n'), 'batch file lost its CRLF line endings');
+});
+
+test('start.sh mirrors the check-env guard and index.js preflight', () => {
+  assert.ok(startSh.includes('if [ -f scripts/check-env.js ]'), 'missing check-env is not guarded');
+  assert.ok(startSh.includes('if [ ! -f index.js ]'), 'index.js is not preflighted');
+  assert.ok(startSh.includes('skipping environment validation'), 'no warning fallback');
+});
+
+console.log(`\n${passed} passed, ${failed} failed\n`);
+if (failed > 0) process.exit(1);

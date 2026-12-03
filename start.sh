@@ -41,7 +41,20 @@ fi
 
 # .env: created from .env.example when missing, and DISCORD_TOKEN is validated
 # (a copied example passes a plain existence check but fails at login).
-"$NODE_BIN" scripts/check-env.js --env-only
+if [ ! -f index.js ]; then
+  echo "index.js is missing - this folder is not a complete bot checkout." >&2
+  echo "Re-download the latest ZIP from GitHub or run 'self updater/start_updater.bat'." >&2
+  exit 1
+fi
+if [ ! -f .env ] && [ -f .env.example ]; then
+  cp .env.example .env
+  echo "Created .env from .env.example - add DISCORD_TOKEN before starting." >&2
+fi
+if [ -f scripts/check-env.js ]; then
+  "$NODE_BIN" scripts/check-env.js --env-only
+else
+  echo "Warning: scripts/check-env.js is missing; skipping environment validation." >&2
+fi
 
 if [ ! -d node_modules ]; then
   echo "Installing npm dependencies..."
@@ -49,7 +62,9 @@ if [ ! -d node_modules ]; then
 fi
 
 # Native/binary dependencies: warns when npm skipped their install scripts.
-"$NODE_BIN" scripts/check-env.js
+if [ -f scripts/check-env.js ]; then
+  "$NODE_BIN" scripts/check-env.js
+fi
 
 case "${1:-}" in
   --bg)
