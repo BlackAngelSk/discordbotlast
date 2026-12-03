@@ -19,7 +19,13 @@ REM ============================================================
 set "BOT_DIR=%~dp0"
 if "%BOT_DIR:~-1%"=="\" set "BOT_DIR=%BOT_DIR:~0,-1%"
 cd /d "%BOT_DIR%"
-title Discord Bot
+REM Window title: bot name plus the build stamp written by the GitHub build.
+set "BOT_TITLE=discordbotforlat "
+if exist "build-info.txt" (
+  set /p BUILD_ID=<build-info.txt
+  if defined BUILD_ID set "BOT_TITLE=discordbotforlat !BUILD_ID!"
+)
+title !BOT_TITLE!
 
 set "ACTION="
 if "%~1"=="" set "ACTION=foreground"

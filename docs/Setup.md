@@ -146,6 +146,19 @@ Windows helper script:
 start.bat
 ```
 
+The Windows console title is `discordbotforlat`, with the build stamp appended when a `build-info.txt` from a GitHub build is present.
+
+## GitHub Builds
+
+The `Build` workflow (`.github/workflows/build.yml`) runs the verification build and test suite, then packages a clean source zip:
+
+- every push to `main` and every pull request uploads `discordbotforlat-<ref>-<sha>.zip` as a workflow artifact (kept for 14 days)
+- pushing a `v*` tag also attaches that zip to the GitHub release
+- the zip excludes `data/`, `tests/`, `coverage/` and `.github/`; `start.bat` / `start.sh` install dependencies on first run
+- the zip contains `build-info.txt` (`<package version>+<short sha>`), which `start.bat` shows in the window title
+
+Run it manually from the Actions tab with **Build → Run workflow**.
+
 ## First-Time Server Setup
 
 Once the bot is online, a recommended setup sequence is:

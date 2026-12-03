@@ -1,5 +1,7 @@
 # Discord Bot 2.0
 
+[![Build](https://github.com/BlackAngelSk/discordbotlast/actions/workflows/build.yml/badge.svg)](https://github.com/BlackAngelSk/discordbotlast/actions/workflows/build.yml)
+
 A feature-rich Discord bot built with `discord.js` v14 for community management, music playback, moderation, engagement systems, and server automation. The project supports both slash commands and prefix commands, includes an in-Discord dashboard, and can run on either JSON storage or MongoDB.
 
 ## Overview
