@@ -43,6 +43,28 @@ test('start.bat refuses to run an incomplete checkout with a clear message', () 
   assert.ok(startBat.includes('\r\n'), 'batch file lost its CRLF line endings');
 });
 
+test('start.bat waits for the self-restart instead of pausing', () => {
+  assert.ok(startBat.includes('if exist ".self-restart"'), 'self-restart marker is not checked');
+  assert.ok(startBat.includes('waiting for the bot to restart'), 'no restart wait message');
+  assert.ok(startBat.includes('Bot restarted'), 'no restart confirmation');
+  assert.ok(startBat.includes('did not come back after the update'), 'no restart failure message');
+});
+
+test('self-restart helper clears stale locks and reports its result', () => {
+  const { RESTART_HELPER_SOURCE, RESTART_MARKER } = require('../utils/core/selfRestart');
+  assert.strictEqual(RESTART_MARKER, '.self-restart');
+  for (const needle of [
+    'MAX_WAIT_MS',
+    'removeStalePidFile',
+    '.discord-bot.lock',
+    'new bot launched',
+    'new bot is running',
+    'new bot exited immediately',
+  ]) {
+    assert.ok(RESTART_HELPER_SOURCE.includes(needle), `helper is missing ${needle}`);
+  }
+});
+
 test('start.sh mirrors the check-env guard and index.js preflight', () => {
   assert.ok(startSh.includes('if [ -f scripts/check-env.js ]'), 'missing check-env is not guarded');
   assert.ok(startSh.includes('if [ ! -f index.js ]'), 'index.js is not preflighted');

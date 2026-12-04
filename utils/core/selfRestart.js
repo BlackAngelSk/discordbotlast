@@ -4,6 +4,8 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
+const RESTART_MARKER = '.self-restart';
+
 /**
  * Detached helper: waits for the current bot PID to disappear, then starts a
  * fresh copy of the same Node entrypoint. Runs outside the bot's process group
@@ -16,6 +18,54 @@ const path = require('path');
 
 const [pidArg, cwd, execArgvJson, argvJson] = process.argv.slice(1);
 const pid = Number(pidArg);
+const markerPath = path.join(cwd, '.self-restart');
+const logPath = path.join(cwd, 'bot.log');
+const errPath = path.join(cwd, 'bot.err.log');
+const MAX_WAIT_MS = 30000;
+
+const appendLog = (line) => {
+  try {
+    fs.appendFileSync(logPath, '[self-restart] ' + line + '\\n');
+  } catch {
+    // Logging is best-effort.
+  }
+};
+
+const appendErr = (line) => {
+  try {
+    fs.appendFileSync(errPath, '[self-restart] ' + line + '\\n');
+  } catch {
+    // Logging is best-effort.
+  }
+};
+
+const removeIfExists = (file) => {
+  try {
+    fs.unlinkSync(file);
+  } catch {
+    // Missing files are fine.
+  }
+};
+
+const removeStalePidFile = (file, expectedPid) => {
+  const filePid = readPidFile(file);
+  if (filePid === expectedPid) removeIfExists(file);
+};
+
+const readPidFile = (file) => {
+  try {
+    const raw = fs.readFileSync(file, 'utf8').trim();
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      parsed = raw;
+    }
+    return Number(parsed && typeof parsed === 'object' ? parsed.pid : parsed) || null;
+  } catch {
+    return null;
+  }
+};
 
 const isAlive = (value) => {
   if (!Number.isInteger(value) || value <= 0) return false;
@@ -27,55 +77,99 @@ const isAlive = (value) => {
   }
 };
 
-const launch = () => {
+const launch = (confirmedDead) => {
   let outFd = 'ignore';
   let errFd = 'ignore';
 
   try {
-    outFd = fs.openSync(path.join(cwd, 'bot.log'), 'a');
-    errFd = fs.openSync(path.join(cwd, 'bot.err.log'), 'a');
+    outFd = fs.openSync(logPath, 'a');
+    errFd = fs.openSync(errPath, 'a');
   } catch {
     outFd = 'ignore';
     errFd = 'ignore';
   }
 
-  const child = spawn(
-    process.execPath,
-    [...JSON.parse(execArgvJson), ...JSON.parse(argvJson)],
-    {
-      cwd,
-      detached: true,
-      stdio: ['ignore', outFd, errFd],
-      windowsHide: true,
+  // The old process is gone. A stale lock/pid from it would make the new bot
+  // exit with "Another bot instance is already running" (PID reuse on Windows).
+  if (confirmedDead) {
+    const lockPath = path.join(cwd, '.discord-bot.lock');
+    const lockPid = readPidFile(lockPath);
+    if (lockPid && lockPid !== pid && isAlive(lockPid)) {
+      appendErr('another bot instance is already running (PID ' + lockPid + '); not starting.');
+      removeIfExists(markerPath);
+      return;
     }
-  );
+    removeStalePidFile(lockPath, pid);
+    removeIfExists(path.join(cwd, 'bot.pid'));
+  }
+
+  let child;
+  try {
+    child = spawn(
+      process.execPath,
+      [...JSON.parse(execArgvJson), ...JSON.parse(argvJson)],
+      {
+        cwd,
+        detached: true,
+        stdio: ['ignore', outFd, errFd],
+        windowsHide: true,
+      }
+    );
+  } catch (error) {
+    appendErr('could not start the new bot: ' + error.message);
+    return;
+  }
 
   child.on('error', (error) => {
-    try {
-      fs.appendFileSync(path.join(cwd, 'bot.err.log'), 'Self-restart failed: ' + error.message + '\\n');
-    } catch {
-      // Nothing else to do; the old process is already gone.
-    }
+    appendErr('could not start the new bot: ' + error.message);
   });
 
   if (typeof outFd === 'number') fs.closeSync(outFd);
   if (typeof errFd === 'number') fs.closeSync(errFd);
 
-  try {
-    if (child.pid) fs.writeFileSync(path.join(cwd, 'bot.pid'), String(child.pid));
-  } catch {
-    // start.sh --stop can still fall back to the .discord-bot.lock file.
+  if (child.pid) {
+    try {
+      fs.writeFileSync(path.join(cwd, 'bot.pid'), String(child.pid));
+    } catch {
+      // start.sh --stop can still fall back to the .discord-bot.lock file.
+    }
+    appendLog('new bot launched (PID ' + child.pid + ').');
+  } else {
+    appendErr('new bot did not return a PID.');
   }
 
   child.unref();
+
+  // Keep the helper alive briefly so an immediate crash is visible, then clear
+  // the console marker. start.bat reads the marker right after the old exit.
+  setTimeout(() => {
+    if (child.exitCode !== null) {
+      appendErr('new bot exited immediately with code ' + child.exitCode + '.');
+    } else {
+      appendLog('new bot is running (PID ' + child.pid + ').');
+    }
+    removeIfExists(markerPath);
+  }, 3000);
 };
 
+const startedAt = Date.now();
 const waitForExit = () => {
   if (isAlive(pid)) {
+    if (Date.now() - startedAt >= MAX_WAIT_MS) {
+      const lockPid = readPidFile(path.join(cwd, '.discord-bot.lock'));
+      if (!lockPid) {
+        appendErr('old PID ' + pid + ' still reports alive after 30s, but the lock is gone; starting anyway.');
+        launch(true);
+        return;
+      }
+      appendErr('old PID ' + pid + ' is still alive after 30s; not starting a duplicate.');
+      removeIfExists(markerPath);
+      return;
+    }
     setTimeout(waitForExit, 500);
     return;
   }
-  launch();
+  launch(true);
 };
 
 waitForExit();
@@ -109,8 +203,11 @@ function isSupervisedProcess(env = process.env) {
  * the same Node command again (logging to bot.log / bot.err.log and refreshing
  * bot.pid for the launchers' --stop path).
  *
+ * A foreground start.bat gets a `.self-restart` marker so it can wait for the
+ * new PID instead of pausing at "Press any key" while the bot is restarting.
+ *
  * @param {{ rootDir: string, delayMs?: number, logger?: { log: Function } }} options
- * @returns {'supervised' | 'scheduled'}
+ * @returns {'supervised' | 'scheduled' | 'failed'}
  */
 function scheduleSelfRestart({ rootDir, delayMs = 2000, logger = console }) {
   if (isSupervisedProcess()) {
@@ -119,23 +216,41 @@ function scheduleSelfRestart({ rootDir, delayMs = 2000, logger = console }) {
     return 'supervised';
   }
 
-  const helper = spawn(
-    process.execPath,
-    [
-      '-e',
-      RESTART_HELPER_SOURCE,
-      String(process.pid),
-      rootDir,
-      JSON.stringify(process.execArgv || []),
-      JSON.stringify(process.argv.slice(1)),
-    ],
-    {
-      cwd: rootDir,
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
+  if (process.stdout.isTTY) {
+    try {
+      fs.writeFileSync(
+        path.join(rootDir, RESTART_MARKER),
+        JSON.stringify({ oldPid: process.pid, requestedAt: new Date().toISOString() })
+      );
+    } catch {
+      // The restart still works; start.bat just falls back to its pause path.
     }
-  );
+  }
+
+  let helper;
+  try {
+    helper = spawn(
+      process.execPath,
+      [
+        '-e',
+        RESTART_HELPER_SOURCE,
+        String(process.pid),
+        rootDir,
+        JSON.stringify(process.execArgv || []),
+        JSON.stringify(process.argv.slice(1)),
+      ],
+      {
+        cwd: rootDir,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      }
+    );
+  } catch (error) {
+    logger.log(`Self-restart: helper could not start (${error.message}).`);
+    setTimeout(() => process.exit(0), delayMs);
+    return 'failed';
+  }
 
   helper.on('error', (error) => {
     logger.log(`Self-restart: helper could not start (${error.message}).`);
@@ -151,6 +266,7 @@ function scheduleSelfRestart({ rootDir, delayMs = 2000, logger = console }) {
 
 module.exports = {
   RESTART_HELPER_SOURCE,
+  RESTART_MARKER,
   isSupervisedProcess,
   scheduleSelfRestart,
 };

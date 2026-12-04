@@ -95,6 +95,35 @@ if "%ACTION%"=="bg" goto :do_bg
 echo [start] Starting bot in the foreground ^(Ctrl-C to stop^)...
 "%NODE_BIN%" --no-deprecation index.js
 set "EXIT_CODE=!errorlevel!"
+if exist ".self-restart" (
+  del /q ".self-restart" >nul 2>nul
+  echo [start] Update installed - waiting for the bot to restart...
+  set "RESTARTED="
+  set "NEW_PID="
+  for /l %%I in (1,1,30) do (
+    if not defined RESTARTED (
+      if exist "bot.pid" (
+        set /p NEW_PID=<bot.pid
+        if defined NEW_PID (
+          tasklist /FI "PID eq !NEW_PID!" /NH 2>nul | find "!NEW_PID!" >nul
+          if not errorlevel 1 (
+            timeout /t 2 /nobreak >nul 2>nul
+            tasklist /FI "PID eq !NEW_PID!" /NH 2>nul | find "!NEW_PID!" >nul
+            if not errorlevel 1 (
+              echo [start] Bot restarted ^(PID !NEW_PID!^).
+              set "RESTARTED=1"
+            )
+          )
+        )
+      )
+      if not defined RESTARTED timeout /t 1 /nobreak >nul 2>nul
+    )
+  )
+  if defined RESTARTED exit /b 0
+  echo [start] The bot did not come back after the update. Last lines of bot.err.log:
+  powershell -NoProfile -Command "Get-Content -Path 'bot.err.log' -Tail 15" 2>nul
+  goto :fail
+)
 if not "!EXIT_CODE!"=="0" echo [start] Bot exited with code !EXIT_CODE!.
 call :maybe_pause
 exit /b !EXIT_CODE!
