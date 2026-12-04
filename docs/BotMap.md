@@ -289,12 +289,12 @@ ttt.js               Tic Tac Toe
 
 ### Music System
 
-| File                      | Purpose                |
-| ------------------------- | ---------------------- |
-| `MusicQueue.js`           | Queue data structure   |
-| `musicPlaylistManager.js` | Playlist storage       |
-| `youtubeSearch.js`        | YouTube search utility |
-| `queues.js`               | Shared queue Map       |
+| File                      | Purpose                       |
+| ------------------------- | ----------------------------- |
+| `MusicQueue.js`           | Queue, playback, voice status |
+| `musicPlaylistManager.js` | Playlist storage              |
+| `youtubeSearch.js`        | YouTube search utility        |
+| `queues.js`               | Shared queue Map              |
 
 ### Games & Mini-games
 

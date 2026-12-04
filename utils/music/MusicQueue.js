@@ -5,8 +5,70 @@ const {
   VoiceConnectionStatus,
   NoSubscriberBehavior,
 } = require('@discordjs/voice');
+const { Routes, PermissionFlagsBits } = require('discord.js');
 const fs = require('fs');
 const { resolveYtDlpPath } = require('../ytdlpPathResolver');
+
+const CHANNEL_TOPIC_MAX_LENGTH = 500; // voice channel status limit
+const CHANNEL_TOPIC_MIN_INTERVAL_MS = 60 * 1000; // keep rapid skips from spamming the API
+const CHANNEL_TOPIC_DEFAULT_INTERVAL_MS = 2 * 60 * 1000;
+
+/**
+ * The voice-status endpoint is rate-limited; coalesce updates and space them
+ * out, backing off further on a 429.
+ */
+function resolveChannelTopicIntervalMs() {
+  const seconds = Number.parseInt(process.env.MUSIC_CHANNEL_TOPIC_INTERVAL_SECONDS || '', 10);
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return Math.max(CHANNEL_TOPIC_MIN_INTERVAL_MS, seconds * 1000);
+  }
+  return CHANNEL_TOPIC_DEFAULT_INTERVAL_MS;
+}
+
+function formatSongDuration(duration) {
+  if (typeof duration === 'number' && Number.isFinite(duration)) {
+    const total = Math.max(0, Math.floor(duration));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+    return hours > 0
+      ? `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+      : `${minutes}:${String(seconds).padStart(2, '0')}`;
+  }
+  return typeof duration === 'string' ? duration.trim() : '';
+}
+
+function truncateChannelStatus(value) {
+  let result = '';
+  for (const char of value) {
+    if (result.length + char.length > CHANNEL_TOPIC_MAX_LENGTH) break;
+    result += char;
+  }
+  return result;
+}
+
+/**
+ * Build the voice-channel status shown under the channel name while a track
+ * is playing. Voice channels have no `topic`; Discord's voice status is the
+ * under-name text (max 500 characters).
+ *
+ * @param {{ title?: string, duration?: string|number, requester?: string }} song
+ * @param {number} queued
+ * @param {'playing'|'paused'} state
+ * @returns {string}
+ */
+function buildChannelTopic(song, queued = 0, state = 'playing') {
+  const icon = state === 'paused' ? '⏸️' : '🎵';
+  const title = String(song?.title || 'Unknown track')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const parts = [`${icon} ${title}`];
+  const duration = formatSongDuration(song?.duration);
+  if (duration) parts.push(`(${duration})`);
+  if (song?.requester) parts.push(`• ${song.requester}`);
+  if (queued > 0) parts.push(`• ${queued} queued`);
+  return truncateChannelStatus(parts.join(' '));
+}
 
 /**
  * Resolve the FFmpeg binary.
@@ -46,10 +108,12 @@ function shouldReportYtDlpFailure({ code, killed, stale, playerIdle, shuttingDow
 }
 
 class MusicQueue {
-  constructor(guildId) {
+  constructor(guildId, client = null) {
     this.guildId = guildId;
+    this.client = client;
     this.songs = [];
     this.connection = null;
+    this.voiceChannelId = null;
     this.player = createAudioPlayer({
       behaviors: {
         noSubscriber: NoSubscriberBehavior.Pause,
@@ -72,6 +136,19 @@ class MusicQueue {
     this.ffmpegPath = null;
     this.isShuttingDown = false;
     this.suppressNextIdleAdvance = false;
+
+    // Voice-channel status mirrors the current track. The status route is
+    // rate-limited, so updates are coalesced and spaced (latest track wins).
+    const topicFlag = String(process.env.MUSIC_CHANNEL_TOPIC_ENABLED ?? 'true').toLowerCase();
+    this.channelTopicEnabled = !['false', '0', 'no', 'off'].includes(topicFlag);
+    this.channelTopicIntervalMs = resolveChannelTopicIntervalMs();
+    this.channelTopicTimer = null;
+    this.pendingChannelTopic = null;
+    this.channelTopicRunning = false;
+    this.channelTopicNextAt = 0;
+    this.channelTopicApplied = false;
+    this.channelTopicDisabled = false;
+    this.lastChannelTopic = undefined;
 
     this.player.on(AudioPlayerStatus.Idle, () => {
       console.log('🔄 Player entered Idle state');
@@ -98,6 +175,7 @@ class MusicQueue {
 
   async setupConnection(connection) {
     this.connection = connection;
+    this.voiceChannelId = connection.joinConfig?.channelId || null;
 
     // Wait for connection to be ready before subscribing
     try {
@@ -165,7 +243,182 @@ class MusicQueue {
     }
   }
 
+  isChannelTopicEnabled() {
+    return this.channelTopicEnabled && Boolean(this.client);
+  }
+
+  /**
+   * Resolve the voice channel the bot is connected to. Kept after the
+   * connection is destroyed so the topic can still be restored on leave.
+   *
+   * @returns {Promise<import('discord.js').VoiceChannel | null>}
+   */
+  async getVoiceChannel() {
+    // Follow the bot if a moderator moves it to another voice channel.
+    const guild = this.client?.guilds?.cache?.get(this.guildId);
+    const currentChannelId = guild?.members?.me?.voice?.channelId;
+    if (currentChannelId) this.voiceChannelId = currentChannelId;
+
+    const channelId = this.voiceChannelId || this.connection?.joinConfig?.channelId;
+    if (!channelId || !this.client) return null;
+
+    let channel = this.client.channels.cache.get(channelId);
+    if (!channel) {
+      try {
+        channel = await this.client.channels.fetch(channelId);
+      } catch {
+        return null;
+      }
+    }
+    return channel;
+  }
+
+  /**
+   * Schedule the voice-channel status for the current track. Voice channels
+   * have no `topic`; Discord's under-name text is the voice status endpoint.
+   * The latest request wins and PUTs are spaced by the channel edit limit.
+   *
+   * @param {'playing'|'paused'} state
+   */
+  updateChannelTopic(state = 'playing') {
+    if (!this.isChannelTopicEnabled()) return;
+    this.pendingChannelTopic = { type: 'song', state };
+    this.scheduleChannelTopicUpdate();
+  }
+
+  /** Clear the voice status (stop, empty queue, leave). */
+  restoreChannelTopic() {
+    if (!this.isChannelTopicEnabled()) return;
+    if (!this.channelTopicApplied) {
+      // Never clear a status we did not set.
+      this.pendingChannelTopic = null;
+      return;
+    }
+    this.pendingChannelTopic = { type: 'restore', immediate: true };
+    this.scheduleChannelTopicUpdate(true);
+  }
+
+  /**
+   * @param {boolean} [immediate] Skip the interval once (used to clear on stop
+   * while the bot is still connected, where Manage Channels is not required).
+   */
+  scheduleChannelTopicUpdate(immediate = false) {
+    if (!this.isChannelTopicEnabled() || this.channelTopicDisabled) return;
+
+    if (immediate && this.channelTopicTimer) {
+      clearTimeout(this.channelTopicTimer);
+      this.channelTopicTimer = null;
+    }
+    if (this.channelTopicTimer) return;
+
+    const wait = immediate ? 0 : Math.max(0, this.channelTopicNextAt - Date.now());
+    this.channelTopicTimer = setTimeout(() => {
+      this.channelTopicTimer = null;
+      this.flushChannelTopic().catch((error) => {
+        console.warn(`⚠️ Music topic: update failed: ${error.message}`);
+      });
+    }, wait);
+    if (typeof this.channelTopicTimer.unref === 'function') {
+      this.channelTopicTimer.unref();
+    }
+  }
+
+  async flushChannelTopic() {
+    if (!this.isChannelTopicEnabled() || this.channelTopicDisabled) return;
+    if (this.channelTopicRunning) return;
+
+    this.channelTopicRunning = true;
+    try {
+      while (this.pendingChannelTopic) {
+        const pending = this.pendingChannelTopic;
+        const wait = pending.immediate ? 0 : this.channelTopicNextAt - Date.now();
+        if (wait > 0) {
+          this.scheduleChannelTopicUpdate();
+          return;
+        }
+
+        this.pendingChannelTopic = null;
+        await this.applyChannelTopic(pending);
+
+        if (this.channelTopicDisabled) {
+          this.pendingChannelTopic = null;
+          return;
+        }
+      }
+    } finally {
+      this.channelTopicRunning = false;
+      if (this.pendingChannelTopic) {
+        this.scheduleChannelTopicUpdate(this.pendingChannelTopic.immediate === true);
+      }
+    }
+  }
+
+  /**
+   * @param {{ type: 'song'|'restore', state?: 'playing'|'paused' }} pending
+   */
+  async applyChannelTopic(pending) {
+    const channel = await this.getVoiceChannel();
+    if (!channel) return;
+
+    const me = channel.guild?.members?.me;
+    const permissions = me ? channel.permissionsFor(me) : null;
+    if (permissions && !permissions.has(PermissionFlagsBits.SetVoiceChannelStatus)) {
+      this.channelTopicDisabled = true;
+      console.warn(
+        `⚠️ Music topic: missing Set Voice Channel Status in "${channel.name}"; voice status updates are disabled.`
+      );
+      return;
+    }
+
+    let status;
+    if (pending.type === 'restore' || !this.currentSong) {
+      if (!this.channelTopicApplied) return;
+      status = null;
+    } else {
+      status = buildChannelTopic(this.currentSong, this.songs.length, pending.state);
+    }
+
+    if (status === this.lastChannelTopic) return;
+
+    try {
+      await channel.client.rest.put(Routes.channelVoiceStatus(channel.id), {
+        body: { status },
+        reason: status === null ? 'Music stopped' : 'Music now playing',
+      });
+      this.lastChannelTopic = status;
+      this.channelTopicApplied = status !== null;
+      this.channelTopicNextAt = Date.now() + this.channelTopicIntervalMs;
+    } catch (error) {
+      if (error.code === 50013) {
+        this.channelTopicDisabled = true;
+        console.warn(
+          `⚠️ Music topic: missing Set Voice Channel Status in "${channel.name}"; voice status updates are disabled.`
+        );
+      } else if (error.code === 10003) {
+        this.channelTopicDisabled = true;
+      } else if (error.code === 429 || error.status === 429) {
+        // discord.js exposes retryAfter in milliseconds; the raw API field is seconds.
+        const retryAfterMs = Number(error.retryAfter);
+        const rawRetrySeconds = Number(error.rawError?.retry_after);
+        const waitMs =
+          Number.isFinite(retryAfterMs) && retryAfterMs > 0
+            ? retryAfterMs
+            : Number.isFinite(rawRetrySeconds) && rawRetrySeconds > 0
+              ? rawRetrySeconds * 1000
+              : 5000;
+        this.channelTopicNextAt = Date.now() + Math.max(5000, waitMs);
+        this.pendingChannelTopic = this.pendingChannelTopic || { ...pending, immediate: false };
+      } else {
+        console.warn(`⚠️ Music topic: could not update "${channel.name}": ${error.message}`);
+        this.channelTopicNextAt = Date.now() + this.channelTopicIntervalMs;
+        this.pendingChannelTopic = this.pendingChannelTopic || { ...pending, immediate: false };
+      }
+    }
+  }
+
   destroyConnectionSafely() {
+    this.restoreChannelTopic();
+
     const connection = this.connection;
     this.connection = null;
     this.clearDisconnectTimer();
@@ -248,6 +501,7 @@ class MusicQueue {
 
       this.isPlaying = false;
       this.currentSong = null;
+      this.restoreChannelTopic();
 
       // In 24/7 mode, never disconnect
       if (this.stay247) {
@@ -561,6 +815,7 @@ class MusicQueue {
 
       console.log('▶️ Starting playback...');
       this.player.play(resource);
+      this.updateChannelTopic('playing');
 
       // Wait a moment to confirm playback started
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -652,6 +907,7 @@ class MusicQueue {
 
     this.isPlaying = false;
     this.currentSong = null;
+    this.restoreChannelTopic();
   }
 
   skip() {
@@ -690,10 +946,12 @@ class MusicQueue {
 
   pause() {
     this.player.pause();
+    this.updateChannelTopic('paused');
   }
 
   resume() {
     this.player.unpause();
+    this.updateChannelTopic('playing');
   }
 
   setVolume(volume) {
@@ -754,3 +1012,5 @@ class MusicQueue {
 module.exports = MusicQueue;
 module.exports.resolveFfmpegBinary = resolveFfmpegBinary;
 module.exports.shouldReportYtDlpFailure = shouldReportYtDlpFailure;
+module.exports.buildChannelTopic = buildChannelTopic;
+module.exports.resolveChannelTopicIntervalMs = resolveChannelTopicIntervalMs;

@@ -131,7 +131,7 @@ module.exports = {
           adapterCreator: interaction.guild.voiceAdapterCreator,
         });
 
-        queue = new MusicQueue(interaction.guildId);
+        queue = new MusicQueue(interaction.guildId, interaction.client);
         await queue.setupConnection(connection);
         queues.set(interaction.guildId, queue);
       }

@@ -165,6 +165,14 @@ This project includes both prefix and slash commands. A few major categories are
 
 ### Music
 
+The voice channel status (the text under the channel name) mirrors the current track
+(`🎵 Song (3:45) • Requester • 2 queued`), switches to `⏸️` while paused, and is
+cleared when playback stops or the bot leaves. Discord does not support topics on
+voice channels, so this uses the voice-status endpoint. Updates are coalesced
+(latest track wins) and spaced out (`MUSIC_CHANNEL_TOPIC_INTERVAL_SECONDS`, default
+120, minimum 60; disable with `MUSIC_CHANNEL_TOPIC_ENABLED=false`). The bot needs
+**Set Voice Channel Status** in that voice channel.
+
 Examples:
 
 - `/play <query>`

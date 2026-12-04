@@ -19,7 +19,7 @@ module.exports = {
 
     if (!queue) {
       // Create a queue and join the channel without playing anything
-      queue = new MusicQueue(message.guild.id);
+      queue = new MusicQueue(message.guild.id, client);
       queues.set(message.guild.id, queue);
       const connection = joinVoiceChannel({
         channelId: voiceChannel.id,

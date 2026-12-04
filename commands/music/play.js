@@ -159,7 +159,7 @@ module.exports = {
 
           let queue = queues.get(message.guild.id);
           if (!queue) {
-            queue = new MusicQueue(message.guild.id);
+            queue = new MusicQueue(message.guild.id, message.client);
             queues.set(message.guild.id, queue);
 
             const connection = joinVoiceChannel({
@@ -297,7 +297,7 @@ module.exports = {
 
       let queue = queues.get(message.guild.id);
       if (!queue) {
-        queue = new MusicQueue(message.guild.id);
+        queue = new MusicQueue(message.guild.id, message.client);
         queues.set(message.guild.id, queue);
 
         const connection = joinVoiceChannel({

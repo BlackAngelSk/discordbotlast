@@ -213,6 +213,12 @@ After startup, confirm the following:
 
 - Verify the bot can join and speak in the voice channel
 - Check console output for playback or FFmpeg-related errors
+- The voice channel status mirror needs **Set Voice Channel Status**; without it the bot
+  logs `Music topic: missing Set Voice Channel Status` and keeps playing without updates
+- Discord does not allow topics on voice channels; the under-name text is the voice status
+  (max 500 characters), cleared when playback stops
+- Voice status updates are coalesced and spaced (`MUSIC_CHANNEL_TOPIC_INTERVAL_SECONDS`,
+  default 120, minimum 60); rapid skips show the latest track at the next allowed update
 
 ## Related Documentation
 
