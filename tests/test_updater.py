@@ -1,6 +1,7 @@
 import contextlib
 import importlib.util
 import io
+import shutil
 import tempfile
 import threading
 import unittest
@@ -271,6 +272,116 @@ class UpdaterTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=5)
+
+
+    def test_snapshot_skips_live_and_generated_files(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "bot"
+            target.mkdir()
+            (target / "index.js").write_text("old", encoding="utf-8")
+            for rel in ("data", "logs", "node_modules/pkg", "backups", "coverage", ".git"):
+                directory = target / rel
+                directory.mkdir(parents=True)
+                (directory / "x.txt").write_text("x", encoding="utf-8")
+            (target / "bot.log").write_text("log", encoding="utf-8")
+            (target / "bot.pid").write_text("1", encoding="utf-8")
+
+            snapshot = updater._snapshot_target(target)
+            self.assertIsNotNone(snapshot)
+            assert snapshot is not None
+            try:
+                self.assertTrue((snapshot / "index.js").exists())
+                self.assertFalse((snapshot / "data").exists())
+                self.assertFalse((snapshot / "logs").exists())
+                self.assertFalse((snapshot / "node_modules").exists())
+                self.assertFalse((snapshot / "backups").exists())
+                self.assertFalse((snapshot / "coverage").exists())
+                self.assertFalse((snapshot / ".git").exists())
+                self.assertFalse((snapshot / "bot.log").exists())
+                self.assertFalse((snapshot / "bot.pid").exists())
+            finally:
+                shutil.rmtree(snapshot.parent, ignore_errors=True)
+
+    def test_restore_snapshot_merges_and_keeps_live_data(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "bot"
+            target.mkdir()
+            (target / "index.js").write_text("old", encoding="utf-8")
+            data_dir = target / "data"
+            data_dir.mkdir()
+            (data_dir / "live.json").write_text("live", encoding="utf-8")
+
+            snapshot = updater._snapshot_target(target)
+            self.assertIsNotNone(snapshot)
+            assert snapshot is not None
+            try:
+                (target / "index.js").write_text("new", encoding="utf-8")
+                (data_dir / "live.json").write_text("changed", encoding="utf-8")
+
+                updater._restore_snapshot(target, snapshot)
+
+                self.assertEqual((target / "index.js").read_text(encoding="utf-8"), "old")
+                self.assertEqual(
+                    (data_dir / "live.json").read_text(encoding="utf-8"),
+                    "changed",
+                )
+            finally:
+                shutil.rmtree(snapshot.parent, ignore_errors=True)
+
+    def test_snapshot_failure_does_not_abort_the_update(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "bot"
+            target.mkdir()
+            (target / "index.js").write_text("x", encoding="utf-8")
+
+            with unittest.mock.patch.object(
+                updater.shutil, "copytree", side_effect=PermissionError("locked")
+            ):
+                self.assertIsNone(updater._snapshot_target(target))
+
+    def test_run_update_with_snapshot_cleans_up_after_success(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "bot"
+            target.mkdir()
+            snapshot_dir = Path(tempfile.mkdtemp(prefix="updater-snapshot-test-"))
+            snapshot = snapshot_dir / "bot"
+            snapshot.mkdir()
+
+            try:
+                with unittest.mock.patch.object(
+                    updater, "_snapshot_target", return_value=snapshot
+                ):
+                    changed = updater._run_update_with_snapshot(target, lambda: False)
+                self.assertFalse(changed)
+                self.assertFalse(snapshot_dir.exists())
+            finally:
+                shutil.rmtree(snapshot_dir, ignore_errors=True)
+
+
+    def test_run_update_with_snapshot_rolls_back_on_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "bot"
+            target.mkdir()
+            (target / "index.js").write_text("old", encoding="utf-8")
+            snapshot_dir = Path(tempfile.mkdtemp(prefix="updater-snapshot-test-"))
+            snapshot = snapshot_dir / "bot"
+            snapshot.mkdir()
+            (snapshot / "index.js").write_text("old", encoding="utf-8")
+
+            def failing_update() -> bool:
+                (target / "index.js").write_text("broken", encoding="utf-8")
+                raise RuntimeError("download failed")
+
+            try:
+                with unittest.mock.patch.object(
+                    updater, "_snapshot_target", return_value=snapshot
+                ):
+                    with self.assertRaises(RuntimeError):
+                        updater._run_update_with_snapshot(target, failing_update)
+                self.assertEqual((target / "index.js").read_text(encoding="utf-8"), "old")
+                self.assertFalse(snapshot_dir.exists())
+            finally:
+                shutil.rmtree(snapshot_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

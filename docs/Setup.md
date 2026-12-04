@@ -98,6 +98,12 @@ GITHUB_TOKEN=
 
 Auto-update is on by default. When enabled, the bot periodically checks GitHub for new commits and applies updates with `self updater/updater.py`, then exits. PM2/systemd/Docker restart it there; plain `start.bat`/`start.sh` gets a detached restart helper that waits for the old process to exit and starts the bot again.
 
+Before installing, the updater snapshots the program files for rollback. The snapshot
+skips `data/`, `node_modules/`, `logs/`, `.git/`, `*.log`, `*.lock` and `*.pid` so a
+running bot's open files (WinError 32 on Windows) cannot abort the update; if a file
+still cannot be copied it logs `Snapshot skipped` and continues without rollback.
+Snapshots are deleted after the run.
+
 For complete database guidance, see [`MONGODB.md`](MONGODB.md).
 
 ## Discord Application Setup

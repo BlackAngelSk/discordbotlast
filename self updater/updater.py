@@ -75,6 +75,23 @@ REDO_DEFAULT_EXCLUDES: tuple[str, ...] = (
     "coverage/*",
 )
 
+# A rollback snapshot only needs the program files. Copying node_modules,
+# runtime data and open logs is slow on Windows and fails on files the running
+# bot still has open (WinError 32), so those are skipped and preserved in place.
+SNAPSHOT_IGNORE_PATTERNS: tuple[str, ...] = (
+    "node_modules",
+    ".git",
+    "data",
+    "logs",
+    "backups",
+    "coverage",
+    "__pycache__",
+    "*.pyc",
+    "*.log",
+    "*.lock",
+    "*.pid",
+)
+
 RELEASE_CHANNEL_TAGS: Dict[str, str] = {
     "stable": "latest",
     "beta": "beta",
@@ -232,15 +249,45 @@ def _wait_for_startup(
     return False
 
 
+def _summarize_copy_error(error: BaseException, limit: int = 3) -> str:
+    details = error.args[0] if error.args else None
+    if isinstance(details, list):
+        parts: list[str] = []
+        for item in details[:limit]:
+            if isinstance(item, tuple) and len(item) >= 3:
+                parts.append(f"{Path(str(item[0])).name}: {item[2]}")
+            else:
+                parts.append(str(item))
+        if parts:
+            return "; ".join(parts)
+    return str(error)
+
+
 def _snapshot_target(target: Path) -> Optional[Path]:
     if not target.exists():
         return None
+    if DRY_RUN:
+        _dry_run_note("snapshot target", target=str(target))
+        return None
+
     snapshot_dir = Path(tempfile.mkdtemp(prefix="updater-snapshot-"))
     snapshot_path = snapshot_dir / target.name
-    if target.is_dir():
-        shutil.copytree(target, snapshot_path, dirs_exist_ok=True)
-    else:
-        shutil.copy2(target, snapshot_path)
+    try:
+        if target.is_dir():
+            shutil.copytree(
+                target,
+                snapshot_path,
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns(*SNAPSHOT_IGNORE_PATTERNS),
+            )
+        else:
+            shutil.copy2(target, snapshot_path)
+    except (OSError, shutil.Error) as error:
+        # A locked log/node_modules file must not abort the update. Continue
+        # without a rollback snapshot rather than dying with a raw traceback.
+        _print(f"Snapshot skipped ({type(error).__name__}): {_summarize_copy_error(error)}")
+        shutil.rmtree(snapshot_dir, ignore_errors=True)
+        return None
     return snapshot_path
 
 
@@ -250,15 +297,16 @@ def _restore_snapshot(target: Path, snapshot_path: Path) -> None:
         _dry_run_note("restore snapshot", target=str(target), snapshot=str(snapshot_path))
         return
 
-    if target.exists():
-        if target.is_dir():
-            shutil.rmtree(target)
-        else:
-            target.unlink(missing_ok=True)
-
     if snapshot_path.is_dir():
+        # Merge, never rmtree: the snapshot omits data/, node_modules/, logs/
+        # and .git/, and deleting the target would wipe live runtime data.
+        if target.exists() and not target.is_dir():
+            target.unlink()
+        target.mkdir(parents=True, exist_ok=True)
         shutil.copytree(snapshot_path, target, dirs_exist_ok=True)
     else:
+        if target.exists() and target.is_dir():
+            shutil.rmtree(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(snapshot_path, target)
 
@@ -604,21 +652,35 @@ def _run_update_with_snapshot(
     health_cmd: Optional[str] = None,
 ) -> bool:
     snapshot = _snapshot_target(target)
-    changed = update_action()
-    _stop_then_start_if_changed(
-        changed=changed,
-        stop_process=stop_process,
-        start_cmd=start_cmd,
-        start_bat=start_bat,
-        pid_file=pid_file,
-        exact_match=exact_match,
-        grace_seconds=grace_seconds,
-        verify_startup_seconds=verify_startup_seconds,
-        health_cmd=health_cmd,
-        rollback_target=target if snapshot else None,
-        rollback_snapshot=snapshot,
-    )
-    return changed
+    try:
+        try:
+            changed = update_action()
+        except Exception:
+            if snapshot:
+                _print("Update failed; restoring previous files.")
+                try:
+                    _restore_snapshot(target, snapshot)
+                except Exception as rollback_error:
+                    _print(f"Rollback failed: {rollback_error}")
+            raise
+
+        _stop_then_start_if_changed(
+            changed=changed,
+            stop_process=stop_process,
+            start_cmd=start_cmd,
+            start_bat=start_bat,
+            pid_file=pid_file,
+            exact_match=exact_match,
+            grace_seconds=grace_seconds,
+            verify_startup_seconds=verify_startup_seconds,
+            health_cmd=health_cmd,
+            rollback_target=target if snapshot else None,
+            rollback_snapshot=snapshot,
+        )
+        return changed
+    finally:
+        if snapshot:
+            shutil.rmtree(snapshot.parent, ignore_errors=True)
 
 
 def _summarize_error_body(raw: Any, limit: int = ERROR_BODY_PREVIEW_CHARS) -> str:
