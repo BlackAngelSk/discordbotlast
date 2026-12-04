@@ -1592,6 +1592,33 @@ async function awaitModal(opener, customId, userId) {
 }
 
 /**
+ * Show a modal without taking down the whole panel when Discord has already
+ * expired or acknowledged the component interaction (10062 / 40060). The
+ * message stays open, so the user can simply click the setting again.
+ *
+ * @param {any} interaction
+ * @param {import('discord.js').ModalBuilder} modal
+ * @returns {Promise<boolean>}
+ */
+async function showModalSafe(interaction, modal) {
+  try {
+    await interaction.showModal(modal);
+    return true;
+  } catch (error) {
+    const rawCode = /** @type {any} */ (error)?.code;
+    const code = Number(rawCode);
+    if (code === 10062 || code === 40060 || rawCode === 'InteractionAlreadyReplied') {
+      const ageMs = Math.max(0, Date.now() - Number(interaction.createdTimestamp || Date.now()));
+      console.warn(
+        `Setup: could not open modal (${rawCode}, age=${ageMs}ms); the interaction expired or was already acknowledged. Click the setting again.`
+      );
+      return false;
+    }
+    throw error;
+  }
+}
+
+/**
  * @param {import('discord.js').CommandInteraction} interaction
  * @param {string} categoryId
  * @param {string} token
@@ -1607,7 +1634,10 @@ async function categoryLoop(interaction, categoryId, token, options = {}) {
   while (true) {
     const collected = await awaitComponentSafe(
       interaction,
-      (/** @type {any} */ i) => i.customId.startsWith('setup:') && i.user.id === userId,
+      (/** @type {any} */ i) =>
+        i.customId.startsWith('setup:') &&
+        (!token || i.customId.endsWith(`:${token}`)) &&
+        i.user.id === userId,
       COMPONENT_TIMEOUT
     );
     if (!collected) return 'timeout';
@@ -1733,7 +1763,7 @@ async function categoryLoop(interaction, categoryId, token, options = {}) {
             )
           )
         );
-      await collected.showModal(modal);
+      if (!(await showModalSafe(collected, modal))) continue;
       // Modals are awaited on the interaction that opened them, NOT via
       // channel.awaitMessageComponent. Await the submit inline.
       const modalSubmit = await awaitModal(collected, `setup:cmd-create:${token}`, userId);
@@ -1915,7 +1945,7 @@ async function categoryLoop(interaction, categoryId, token, options = {}) {
                 )
               )
             );
-          await collected.showModal(modal);
+          if (!(await showModalSafe(collected, modal))) continue;
           const submit = await awaitModal(collected, modalCustomId, userId);
           if (!submit) continue;
 
@@ -2010,7 +2040,7 @@ async function categoryLoop(interaction, categoryId, token, options = {}) {
         s,
         readSetting(s, String(interaction.guildId))
       );
-      await collected.showModal(modal);
+      if (!(await showModalSafe(collected, modal))) continue;
       // Await the modal submit inline — channel.awaitMessageComponent never
       // yields modal submissions.
       const submit = await awaitModal(collected, modalCustomId, userId);

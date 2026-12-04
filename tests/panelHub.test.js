@@ -88,6 +88,37 @@ test('engine still supports the modal-based value editors', () => {
   assert.ok(source.includes('showModal'), 'modal editing disappeared');
 });
 
+test('setup modals survive an expired component interaction', () => {
+  const source = fs.readFileSync(
+    path.join(__dirname, '..', 'utils', 'panel', 'settingsEngine.js'),
+    'utf8'
+  );
+  assert.ok(source.includes('async function showModalSafe'), 'safe modal helper missing');
+  assert.ok(source.includes('code === 10062'), 'expired-interaction handling missing');
+  assert.ok(source.includes('code === 40060'), 'already-acknowledged handling missing');
+  assert.strictEqual(
+    (source.match(/showModalSafe\(collected, modal\)/g) || []).length,
+    3,
+    'not every modal goes through showModalSafe'
+  );
+});
+
+test('setup and hub collectors are scoped to their own token', () => {
+  const engineSource = fs.readFileSync(
+    path.join(__dirname, '..', 'utils', 'panel', 'settingsEngine.js'),
+    'utf8'
+  );
+  const hubSource = fs.readFileSync(path.join(__dirname, '..', 'utils', 'panel', 'hub.js'), 'utf8');
+  assert.ok(
+    engineSource.includes('(!token || i.customId.endsWith(`:${token}`))'),
+    'setup collector can steal another panel interaction'
+  );
+  assert.ok(
+    hubSource.includes('(!token || String(i.customId).endsWith(`:${token}`))'),
+    'hub collector can steal another panel interaction'
+  );
+});
+
 console.log('\n=== Hub rendering ===');
 
 test('hub embed names the server and lists the panels', () => {

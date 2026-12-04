@@ -319,12 +319,16 @@ function buildSettingsNav(token, page, totalPages) {
  * @param {any} interaction
  * @param {string} userId
  * @param {number} [time]
+ * @param {string} [token]
  * @returns {Promise<any | null>}
  */
-async function awaitHubComponent(interaction, userId, time = HUB_TIMEOUT) {
+async function awaitHubComponent(interaction, userId, time = HUB_TIMEOUT, token = '') {
   return awaitComponentSafe(
     interaction,
-    (/** @type {any} */ i) => String(i.customId).startsWith('dashboard:') && i.user.id === userId,
+    (/** @type {any} */ i) =>
+      String(i.customId).startsWith('dashboard:') &&
+      i.user.id === userId &&
+      (!token || String(i.customId).endsWith(`:${token}`)),
     time
   );
 }
@@ -349,7 +353,7 @@ async function openHub(interaction) {
     .catch(() => {});
 
   while (true) {
-    const collected = await awaitHubComponent(interaction, userId);
+    const collected = await awaitHubComponent(interaction, userId, HUB_TIMEOUT, token);
     if (!collected) return;
 
     const id = String(collected.customId);
@@ -406,7 +410,7 @@ async function openHub(interaction) {
         .catch(() => {});
 
       while (true) {
-        const nav = await awaitHubComponent(interaction, userId);
+        const nav = await awaitHubComponent(interaction, userId, HUB_TIMEOUT, token);
         if (!nav) return;
         const navId = String(nav.customId);
 
