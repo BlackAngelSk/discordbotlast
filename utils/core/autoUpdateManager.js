@@ -277,6 +277,30 @@ class AutoUpdateManager {
     await fs.writeFile(DATA_FILE, JSON.stringify(state, null, 2));
   }
 
+  /**
+   * Stamp the checkout with the commit that was just installed, so the next
+   * `start.bat` title shows a real build even when the source ZIP had no
+   * build-info.txt. A GitHub Actions artifact still carries its own stamp.
+   *
+   * @param {string} sha
+   * @returns {Promise<string>}
+   */
+  async writeBuildStamp(sha) {
+    try {
+      const packageJson = JSON.parse(
+        await fs.readFile(path.join(ROOT_DIR, 'package.json'), 'utf8')
+      );
+      const version = String(packageJson.version || '0.0.0').trim();
+      const stamp = `${version}+${shortSha(sha).slice(0, 7)}`;
+      await fs.writeFile(path.join(ROOT_DIR, 'build-info.txt'), `${stamp}\r\n`, 'utf8');
+      console.log(`Auto updater: build stamp ${stamp}.`);
+      return stamp;
+    } catch (error) {
+      console.warn(`Auto updater: could not write build-info.txt: ${error.message}`);
+      return '';
+    }
+  }
+
   fetchRemoteSha(ref) {
     const token = sanitizeGithubToken(process.env.GITHUB_TOKEN);
     const options = {
@@ -556,6 +580,8 @@ class AutoUpdateManager {
         lastFailedAt: null,
         lastFailure: null,
       });
+
+      await this.writeBuildStamp(latestSha);
 
       const delayMs = this.getRestartDelayMs();
       let restartMode = 'scheduled';

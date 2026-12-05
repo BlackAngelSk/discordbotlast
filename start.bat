@@ -20,12 +20,24 @@ REM ============================================================
 set "BOT_DIR=%~dp0"
 if "%BOT_DIR:~-1%"=="\" set "BOT_DIR=%BOT_DIR:~0,-1%"
 cd /d "%BOT_DIR%"
-REM Window title: bot name plus the build stamp written by the GitHub build.
-set "BOT_TITLE=discordbotforlat "
-if exist "build-info.txt" (
-  set /p BUILD_ID=<build-info.txt
-  if defined BUILD_ID set "BOT_TITLE=discordbotforlat !BUILD_ID!"
+REM Window title: bot name plus a build stamp. The GitHub Actions artifact
+REM ships build-info.txt; a source ZIP or git checkout gets a fallback here.
+set "BUILD_ID="
+if exist "build-info.txt" set /p BUILD_ID=<build-info.txt
+if not defined BUILD_ID if exist ".git" (
+  for /f "delims=" %%H in ('git rev-parse --short HEAD 2^>nul') do set "BUILD_ID=%%H"
 )
+if not defined BUILD_ID if exist "package.json" (
+  for /f "tokens=2 delims=:" %%V in ('findstr /R /C:"\"version\"" "package.json" 2^>nul') do set "BUILD_ID=%%V"
+  if defined BUILD_ID (
+    set "BUILD_ID=!BUILD_ID: =!"
+    set "BUILD_ID=!BUILD_ID:"=!"
+    set "BUILD_ID=!BUILD_ID:,=!"
+    set "BUILD_ID=v!BUILD_ID!"
+  )
+)
+if not defined BUILD_ID set "BUILD_ID=dev"
+set "BOT_TITLE=discordbotforlat !BUILD_ID!"
 title !BOT_TITLE!
 
 set "ACTION="
@@ -36,6 +48,7 @@ if /i "%~1"=="--stop" set "ACTION=stop"
 if /i "%~1"=="--restart" set "ACTION=restart"
 if /i "%~1"=="--logs" set "ACTION=logs"
 if /i "%~1"=="--status" set "ACTION=status"
+if /i "%~1"=="--version" set "ACTION=version"
 if /i "%~1"=="--pm2" set "ACTION=pm2"
 if /i "%~1"=="--help" goto :usage
 if /i "%~1"=="-h" goto :usage
@@ -45,6 +58,7 @@ if not defined ACTION (
   goto :usage_error
 )
 
+if "%ACTION%"=="version" goto :do_version
 if "%ACTION%"=="logs" goto :do_logs
 if "%ACTION%"=="status" goto :do_status
 if "%ACTION%"=="stop" goto :do_stop
@@ -209,6 +223,13 @@ if errorlevel 1 goto :no_node
 goto :do_bg
 
 REM ------------------------------------------------------------
+REM  --version
+REM ------------------------------------------------------------
+:do_version
+echo !BOT_TITLE!
+exit /b 0
+
+REM ------------------------------------------------------------
 REM  --logs
 REM ------------------------------------------------------------
 :do_logs
@@ -307,6 +328,7 @@ echo    start.bat --stop     Stop the bot
 echo    start.bat --restart  Restart in the background
 echo    start.bat --logs     Follow the background log
 echo    start.bat --status   Check whether the background bot is running
+echo    start.bat --version  Show the build stamp used in the window title
 echo    start.bat --pm2      Start under pm2 ^(name: discord-bot^)
 echo    start.bat --help     Show this help
 echo.

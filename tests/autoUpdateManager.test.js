@@ -62,6 +62,7 @@ function stubCommon({ remoteSha, appliedSha, updaterResult }) {
   manager.writeState = async (state) => {
     writtenState = state;
   };
+  manager.writeBuildStamp = async () => 'test';
   manager.runUpdater = async () => {
     updaterCalled = true;
     return updaterResult;

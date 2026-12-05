@@ -152,7 +152,7 @@ Windows helper script:
 start.bat
 ```
 
-The Windows console title is `discordbotforlat`, with the build stamp appended when a `build-info.txt` from a GitHub build is present.
+The Windows console title is `discordbotforlat`, with the build stamp appended. A GitHub Actions artifact ships `build-info.txt` (`<version>+<short sha>`); a source ZIP or git checkout has no artifact file, so `start.bat` falls back to the short git SHA, then the `package.json` version (`v2.0.0`), then `dev`. `start.bat --version` prints the stamp. After an auto-update the bot writes `build-info.txt` with the installed commit, so the next restart shows the real build.
 
 After a self-update, the bot restarts through `start.bat --bg` (PowerShell
 `Start-Process`), so the new process is not tied to the console. The window can

@@ -56,6 +56,18 @@ test('start.bat waits for the self-restart instead of pausing', () => {
   );
 });
 
+test('start.bat shows a build stamp even without the artifact file', () => {
+  assert.ok(startBat.includes('if exist "build-info.txt"'), 'artifact build-info is not read');
+  assert.ok(startBat.includes('git rev-parse --short HEAD'), 'no git fallback');
+  assert.ok(startBat.includes('package.json'), 'no package-version fallback');
+  assert.ok(startBat.includes('BUILD_ID=dev'), 'no final build fallback');
+  assert.ok(startBat.includes('--version'), 'no version action');
+  assert.ok(
+    !startBat.includes('set "BOT_TITLE=discordbotforlat "'),
+    'title still falls back to an empty build'
+  );
+});
+
 test('self-restart helper clears stale locks and reports its result', () => {
   const { RESTART_HELPER_SOURCE, RESTART_MARKER } = require('../utils/core/selfRestart');
   assert.strictEqual(RESTART_MARKER, '.self-restart');
