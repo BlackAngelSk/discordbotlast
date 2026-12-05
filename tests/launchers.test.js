@@ -48,6 +48,12 @@ test('start.bat waits for the self-restart instead of pausing', () => {
   assert.ok(startBat.includes('waiting for the bot to restart'), 'no restart wait message');
   assert.ok(startBat.includes('Bot restarted'), 'no restart confirmation');
   assert.ok(startBat.includes('did not come back after the update'), 'no restart failure message');
+  assert.ok(startBat.includes('--status'), 'no status action');
+  assert.ok(startBat.includes('BOT_NO_PAUSE'), 'non-interactive pause guard missing');
+  assert.ok(
+    startBat.includes('Bot is running in the background'),
+    'successful restart still closes the window without explaining it'
+  );
 });
 
 test('self-restart helper clears stale locks and reports its result', () => {
@@ -57,6 +63,9 @@ test('self-restart helper clears stale locks and reports its result', () => {
     'MAX_WAIT_MS',
     'removeStalePidFile',
     '.discord-bot.lock',
+    'start.bat --bg',
+    'BOT_NO_PAUSE',
+    'launcher start.bat --bg spawned',
     'new bot launched',
     'new bot is running',
     'new bot exited immediately',

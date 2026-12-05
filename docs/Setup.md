@@ -154,6 +154,13 @@ start.bat
 
 The Windows console title is `discordbotforlat`, with the build stamp appended when a `build-info.txt` from a GitHub build is present.
 
+After a self-update, the bot restarts through `start.bat --bg` (PowerShell
+`Start-Process`), so the new process is not tied to the console. The window can
+close without killing the bot; keep it open if you want to see the restart
+result. Use `start.bat --status` to check the background PID, `start.bat --logs`
+to follow the log, and `start.bat --stop` to stop a stuck instance before
+starting again.
+
 ## GitHub Builds
 
 The `Build` workflow (`.github/workflows/build.yml`) runs the verification build and test suite, then packages a clean source zip:

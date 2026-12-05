@@ -10,6 +10,7 @@ REM    start.bat --bg       background - bot.log, bot.err.log, bot.pid
 REM    start.bat --stop     stop the bot started with --bg (or any)
 REM    start.bat --restart  stop, then start in the background
 REM    start.bat --logs     follow the background log
+REM    start.bat --status   is the background bot running?
 REM    start.bat --pm2      start under pm2 (app name: discord-bot)
 REM    start.bat --help     show this help
 REM
@@ -34,6 +35,7 @@ if /i "%~1"=="--bg" set "ACTION=bg"
 if /i "%~1"=="--stop" set "ACTION=stop"
 if /i "%~1"=="--restart" set "ACTION=restart"
 if /i "%~1"=="--logs" set "ACTION=logs"
+if /i "%~1"=="--status" set "ACTION=status"
 if /i "%~1"=="--pm2" set "ACTION=pm2"
 if /i "%~1"=="--help" goto :usage
 if /i "%~1"=="-h" goto :usage
@@ -44,6 +46,7 @@ if not defined ACTION (
 )
 
 if "%ACTION%"=="logs" goto :do_logs
+if "%ACTION%"=="status" goto :do_status
 if "%ACTION%"=="stop" goto :do_stop
 if "%ACTION%"=="restart" goto :do_restart
 
@@ -107,7 +110,7 @@ if exist ".self-restart" (
         if defined NEW_PID (
           tasklist /FI "PID eq !NEW_PID!" /NH 2>nul | find "!NEW_PID!" >nul
           if not errorlevel 1 (
-            timeout /t 2 /nobreak >nul 2>nul
+            timeout /t 4 /nobreak >nul 2>nul
             tasklist /FI "PID eq !NEW_PID!" /NH 2>nul | find "!NEW_PID!" >nul
             if not errorlevel 1 (
               echo [start] Bot restarted ^(PID !NEW_PID!^).
@@ -119,7 +122,12 @@ if exist ".self-restart" (
       if not defined RESTARTED timeout /t 1 /nobreak >nul 2>nul
     )
   )
-  if defined RESTARTED exit /b 0
+  if defined RESTARTED (
+    echo [start] Bot is running in the background - this window can be closed.
+    echo [start] Logs: start.bat --logs   Status: start.bat --status   Stop: start.bat --stop
+    call :maybe_pause
+    exit /b 0
+  )
   echo [start] The bot did not come back after the update. Last lines of bot.err.log:
   powershell -NoProfile -Command "Get-Content -Path 'bot.err.log' -Tail 15" 2>nul
   goto :fail
@@ -212,6 +220,35 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Path 'bot*.
 exit /b 0
 
 REM ------------------------------------------------------------
+REM  --status
+REM ------------------------------------------------------------
+:do_status
+set "BOT_PID="
+if exist "bot.pid" set /p BOT_PID=<bot.pid
+if not defined BOT_PID if exist ".discord-bot.lock" (
+  for /f "delims=" %%P in ('powershell -NoProfile -Command "(Get-Content -Raw '.discord-bot.lock' ^| ConvertFrom-Json).pid" 2^>nul') do set "BOT_PID=%%P"
+)
+if not defined BOT_PID (
+  echo [start] No bot.pid or .discord-bot.lock found - the bot is not running.
+  goto :status_logs
+)
+tasklist /FI "PID eq !BOT_PID!" /NH 2>nul | find "!BOT_PID!" >nul
+if errorlevel 1 (
+  echo [start] Bot is NOT running ^(PID !BOT_PID! is gone^).
+  goto :status_logs
+)
+echo [start] Bot is running ^(PID !BOT_PID!^).
+echo [start] Logs: start.bat --logs   Stop: start.bat --stop
+exit /b 0
+
+:status_logs
+if exist "bot.err.log" (
+  echo [start] Last lines of bot.err.log:
+  powershell -NoProfile -Command "Get-Content -Path 'bot.err.log' -Tail 15" 2>nul
+)
+exit /b 1
+
+REM ------------------------------------------------------------
 REM  --pm2
 REM ------------------------------------------------------------
 :do_pm2
@@ -244,6 +281,7 @@ echo [start] node not found. Install the Node.js LTS from https://nodejs.org and
 goto :fail
 
 :maybe_pause
+if defined BOT_NO_PAUSE exit /b 0
 set "CMDLINE=%cmdcmdline%"
 if not defined CMDLINE exit /b 0
 echo !CMDLINE! | find /i "%~nx0" >nul
@@ -268,6 +306,7 @@ echo    start.bat --bg       Start in the background ^(bot.log, bot.pid^)
 echo    start.bat --stop     Stop the bot
 echo    start.bat --restart  Restart in the background
 echo    start.bat --logs     Follow the background log
+echo    start.bat --status   Check whether the background bot is running
 echo    start.bat --pm2      Start under pm2 ^(name: discord-bot^)
 echo    start.bat --help     Show this help
 echo.

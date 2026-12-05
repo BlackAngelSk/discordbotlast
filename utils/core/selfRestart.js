@@ -78,17 +78,6 @@ const isAlive = (value) => {
 };
 
 const launch = (confirmedDead) => {
-  let outFd = 'ignore';
-  let errFd = 'ignore';
-
-  try {
-    outFd = fs.openSync(logPath, 'a');
-    errFd = fs.openSync(errPath, 'a');
-  } catch {
-    outFd = 'ignore';
-    errFd = 'ignore';
-  }
-
   // The old process is gone. A stale lock/pid from it would make the new bot
   // exit with "Another bot instance is already running" (PID reuse on Windows).
   if (confirmedDead) {
@@ -101,6 +90,68 @@ const launch = (confirmedDead) => {
     }
     removeStalePidFile(lockPath, pid);
     removeIfExists(path.join(cwd, 'bot.pid'));
+  }
+
+  // On Windows, a node child spawned with detached:true can still share the
+  // console/job of the exiting start.bat. Use the launcher's tested --bg path
+  // (PowerShell Start-Process) so closing the console cannot kill the new bot.
+  const startBatPath = path.join(cwd, 'start.bat');
+  if (process.platform === 'win32' && fs.existsSync(startBatPath)) {
+    let launcher;
+    try {
+      launcher = spawn(process.env.ComSpec || 'cmd.exe', ['/c', 'start.bat', '--bg'], {
+        cwd,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+        env: { ...process.env, BOT_NO_PAUSE: '1' },
+      });
+    } catch (error) {
+      appendErr('could not run start.bat --bg: ' + error.message);
+      return;
+    }
+
+    launcher.on('error', (error) => {
+      appendErr('could not run start.bat --bg: ' + error.message);
+    });
+    launcher.unref();
+    appendLog('launcher start.bat --bg spawned.');
+
+    const launchedAt = Date.now();
+    const checkLaunched = () => {
+      const newPid = readPidFile(path.join(cwd, 'bot.pid'));
+      if (newPid) {
+        appendLog('new bot launched (PID ' + newPid + ').');
+        setTimeout(() => {
+          if (isAlive(newPid)) {
+            appendLog('new bot is running (PID ' + newPid + ').');
+          } else {
+            appendErr('new bot exited immediately (PID ' + newPid + ').');
+          }
+          removeIfExists(markerPath);
+        }, 5000);
+        return;
+      }
+      if (Date.now() - launchedAt < 30000) {
+        setTimeout(checkLaunched, 500);
+        return;
+      }
+      appendErr('start.bat --bg did not write bot.pid within 30s.');
+      removeIfExists(markerPath);
+    };
+    setTimeout(checkLaunched, 500);
+    return;
+  }
+
+  let outFd = 'ignore';
+  let errFd = 'ignore';
+
+  try {
+    outFd = fs.openSync(logPath, 'a');
+    errFd = fs.openSync(errPath, 'a');
+  } catch {
+    outFd = 'ignore';
+    errFd = 'ignore';
   }
 
   let child;
