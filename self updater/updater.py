@@ -319,13 +319,19 @@ def _acquire_single_instance_lock(lock_file: Optional[Path]) -> Iterator[None]:
 
     lock_file.parent.mkdir(parents=True, exist_ok=True)
     f = lock_file.open("a+", encoding="utf-8")
+    locked = False
 
     try:
         if os.name == "nt":
             import msvcrt  # type: ignore
 
+            # Lock/unlock the same byte. msvcrt.locking() uses the current
+            # file position, so rewind before both operations; writing the
+            # PID moves the pointer and made the old unlock fail with EACCES.
+            f.seek(0)
             try:
                 msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                locked = True
             except OSError as e:
                 raise UpdaterError(f"Another updater instance is already running ({lock_file})") from e
         else:
@@ -333,6 +339,7 @@ def _acquire_single_instance_lock(lock_file: Optional[Path]) -> Iterator[None]:
 
             try:
                 fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
             except OSError as e:
                 raise UpdaterError(f"Another updater instance is already running ({lock_file})") from e
 
@@ -343,17 +350,22 @@ def _acquire_single_instance_lock(lock_file: Optional[Path]) -> Iterator[None]:
         _log_event("Lock acquired", lock_file=str(lock_file), pid=os.getpid())
         yield
     finally:
-        try:
-            if os.name == "nt":
-                import msvcrt  # type: ignore
+        if locked:
+            try:
+                if os.name == "nt":
+                    import msvcrt  # type: ignore
 
-                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
 
-                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
-        finally:
-            f.close()
+                    fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+            except OSError as e:
+                # The lock is released when the file closes anyway; never mask
+                # the updater result with a cleanup PermissionError.
+                _log_event("Lock release failed", lock_file=str(lock_file), error=str(e))
+        f.close()
 
 
 def _repair_embedded_windows_args(argv: list[str]) -> list[str]:

@@ -1,7 +1,9 @@
 import contextlib
 import importlib.util
 import io
+import os
 import shutil
+import sys
 import tempfile
 import threading
 import unittest
@@ -101,6 +103,56 @@ class UpdaterTests(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(updater._read_pid_file(lock), 4321)
+
+    def test_windows_lock_releases_at_the_locked_offset(self) -> None:
+        class FakeMsvcrt:
+            LK_NBLCK = 1
+            LK_UNLCK = 2
+
+            def __init__(self) -> None:
+                self.calls: list[tuple[int, int]] = []
+
+            def locking(self, fd: int, mode: int, nbytes: int) -> None:
+                position = os.lseek(fd, 0, os.SEEK_CUR)
+                self.calls.append((mode, position))
+                if mode == self.LK_UNLCK and position != 0:
+                    raise PermissionError(13, "Permission denied")
+
+        fake = FakeMsvcrt()
+        with tempfile.TemporaryDirectory() as td:
+            lock = Path(td) / "updater.lock"
+            with unittest.mock.patch.object(updater.os, "name", "nt"), unittest.mock.patch.dict(
+                sys.modules, {"msvcrt": fake}
+            ):
+                with updater._acquire_single_instance_lock(lock):
+                    pass
+
+        self.assertEqual([mode for mode, _ in fake.calls], [fake.LK_NBLCK, fake.LK_UNLCK])
+        self.assertEqual([position for _, position in fake.calls], [0, 0])
+
+    def test_windows_lock_contention_does_not_try_to_unlock(self) -> None:
+        class BusyMsvcrt:
+            LK_NBLCK = 1
+            LK_UNLCK = 2
+
+            def __init__(self) -> None:
+                self.calls: list[int] = []
+
+            def locking(self, fd: int, mode: int, nbytes: int) -> None:
+                self.calls.append(mode)
+                raise OSError(13, "already locked")
+
+        fake = BusyMsvcrt()
+        with tempfile.TemporaryDirectory() as td:
+            lock = Path(td) / "updater.lock"
+            with unittest.mock.patch.object(updater.os, "name", "nt"), unittest.mock.patch.dict(
+                sys.modules, {"msvcrt": fake}
+            ):
+                with self.assertRaises(updater.UpdaterError):
+                    with updater._acquire_single_instance_lock(lock):
+                        pass
+
+        self.assertEqual(fake.calls, [fake.LK_NBLCK])
 
     def test_redo_default_excludes_protect_runtime_data(self) -> None:
         with tempfile.TemporaryDirectory() as td:
