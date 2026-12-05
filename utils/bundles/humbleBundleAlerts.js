@@ -18,6 +18,7 @@ const { fetchChannelSafe } = require('../core/discordFetch');
 const {
   getHumbleBundles,
   buildBundleEmbed: renderBundleEmbed,
+  buildDigestPayloads,
   BUNDLE_TYPES,
 } = require('./humbleBundle');
 
@@ -26,6 +27,7 @@ const POLL_INTERVAL = 30 * 60 * 1000;
 const INITIAL_DELAY_MS = 45 * 1000;
 const MAX_NEW_PER_POLL = 6;
 const MAX_SEEN_ENTRIES = 500;
+const DEFAULT_DAILY_HOUR = 9;
 
 const TYPE_LABELS = {
   games: 'Games',
@@ -41,6 +43,32 @@ function sanitizeTypes(types) {
     .filter((type) => BUNDLE_TYPES.includes(type));
 
   return list.length > 0 ? [...new Set(list)] : ['games'];
+}
+
+function clampDailyHour(value) {
+  const hour = Number(value);
+  return Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : DEFAULT_DAILY_HOUR;
+}
+
+/** Local date key, e.g. 2026-12-05 — the digest runs once per local day. */
+function localDateKey(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * A daily digest is due when it is explicitly enabled, the channel exists, the
+ * configured local hour has passed, and today's digest has not been posted yet.
+ *
+ * @param {object|null} config
+ * @param {Date} [now]
+ */
+function shouldPostDailyDigest(config, now = new Date()) {
+  if (!config || config.dailyEnabled !== true || !config.channelId) return false;
+  if (now.getHours() < clampDailyHour(config.dailyHour)) return false;
+  return config.lastDigestDate !== localDateKey(now);
 }
 
 class HumbleBundleAlertsManager {
@@ -87,10 +115,17 @@ class HumbleBundleAlertsManager {
   /**
    * Point alerts at a channel. Existing bundles are seeded as "already seen" so
    * enabling the feature doesn't dump every live bundle into the channel.
+   *
+   * `dailyEnabled` defaults to true when the option is omitted; callers that
+   * only change the channel can pass the existing value to preserve it.
    */
-  async enable(guildId, channelId, { types = ['games'] } = {}) {
-    const normalizedTypes = sanitizeTypes(types);
+  async enable(guildId, channelId, { types, dailyEnabled, dailyHour } = {}) {
     const existing = this.data.guilds[guildId] || {};
+    const normalizedTypes = sanitizeTypes(types !== undefined ? types : existing.types);
+    const nextDailyEnabled =
+      dailyEnabled !== undefined ? Boolean(dailyEnabled) : existing.dailyEnabled !== false;
+    const nextDailyHour =
+      dailyHour !== undefined ? clampDailyHour(dailyHour) : clampDailyHour(existing.dailyHour);
 
     let snapshot = null;
     try {
@@ -111,6 +146,14 @@ class HumbleBundleAlertsManager {
       types: normalizedTypes,
       enabled: true,
       seen,
+      dailyEnabled: nextDailyEnabled,
+      dailyHour: nextDailyHour,
+      lastDigestDate: existing.channelId === channelId ? existing.lastDigestDate || null : null,
+      lastDigestAt: existing.channelId === channelId ? existing.lastDigestAt || null : null,
+      digestMessageIds:
+        existing.channelId === channelId && Array.isArray(existing.digestMessageIds)
+          ? existing.digestMessageIds
+          : [],
       lastCheckedAt: snapshot ? snapshot.fetchedAt : new Date().toISOString(),
       lastPostedAt: existing.lastPostedAt || null,
     };
@@ -121,6 +164,29 @@ class HumbleBundleAlertsManager {
       config: this.data.guilds[guildId],
       seeded: snapshot ? snapshot.bundles.length : 0,
     };
+  }
+
+  /**
+   * Patch an existing guild config. Used by the /setup category; throws a
+   * readable error instead of creating a half-configured channel-less entry.
+   */
+  async updateConfig(guildId, patch = {}) {
+    const existing = this.data.guilds[guildId];
+    if (!existing) throw new Error('Pick the Humble Bundle channel first');
+
+    const next = { ...existing, ...patch };
+    if (patch.types !== undefined) next.types = sanitizeTypes(patch.types);
+    if (patch.dailyEnabled !== undefined) next.dailyEnabled = Boolean(patch.dailyEnabled);
+    if (patch.dailyHour !== undefined) next.dailyHour = clampDailyHour(patch.dailyHour);
+    if (patch.enabled !== undefined) next.enabled = Boolean(patch.enabled);
+    if (patch.channelId && patch.channelId !== existing.channelId) {
+      next.channelId = String(patch.channelId);
+      next.digestMessageIds = [];
+    }
+
+    this.data.guilds[guildId] = next;
+    await this.save();
+    return next;
   }
 
   async disable(guildId) {
@@ -181,9 +247,15 @@ class HumbleBundleAlertsManager {
       for (const [guildId, config] of Object.entries(this.data.guilds)) {
         if (!config?.channelId || config.enabled === false) continue;
 
+        const dailyDue = shouldPostDailyDigest(config);
         let result;
         try {
-          result = await this.fetcher({ types: sanitizeTypes(config.types) });
+          // The daily digest should show today's prices, so it forces a fetch;
+          // normal alert polls use the 30-minute cache.
+          result = await this.fetcher({
+            types: sanitizeTypes(config.types),
+            force: dailyDue,
+          });
         } catch (error) {
           console.warn(`[humblebundle] guild ${guildId}: fetch failed — ${error.message || error}`);
           continue;
@@ -201,7 +273,7 @@ class HumbleBundleAlertsManager {
         config.seen = seenBefore;
         await this.save();
 
-        if (fresh.length === 0 && ended.length === 0) continue;
+        if (fresh.length === 0 && ended.length === 0 && !dailyDue) continue;
 
         const channel = await fetchChannelSafe(this.client, config.channelId);
         if (!channel || !channel.isTextBased()) {
@@ -211,54 +283,138 @@ class HumbleBundleAlertsManager {
           continue;
         }
 
-        const posted = new Set();
-        const removed = new Set();
-        try {
-          // One message per bundle: the id is stored so the message can be
-          // removed from the channel when that bundle ends.
-          for (const bundle of fresh.slice(0, MAX_NEW_PER_POLL)) {
-            const message = await channel.send(this.buildBundleEmbed(bundle));
-            posted.add(bundle.slug);
-            const entry = nextSeen[bundle.slug];
-            if (entry && message?.id) entry.messageId = message.id;
-          }
+        if (fresh.length > 0 || ended.length > 0) {
+          const posted = new Set();
+          const removed = new Set();
+          try {
+            // One message per bundle: the id is stored so the message can be
+            // removed from the channel when that bundle ends.
+            for (const bundle of fresh.slice(0, MAX_NEW_PER_POLL)) {
+              const message = await channel.send(this.buildBundleEmbed(bundle));
+              posted.add(bundle.slug);
+              const entry = nextSeen[bundle.slug];
+              if (entry && message?.id) entry.messageId = message.id;
+            }
 
-          if (fresh.length > MAX_NEW_PER_POLL) {
-            await channel.send(
-              `🎁 ${fresh.length - MAX_NEW_PER_POLL} more new bundles are live — <https://www.humblebundle.com/bundles>`
+            if (fresh.length > MAX_NEW_PER_POLL) {
+              await channel.send(
+                `🎁 ${fresh.length - MAX_NEW_PER_POLL} more new bundles are live — <https://www.humblebundle.com/bundles>`
+              );
+            }
+
+            const undeletable = [];
+            for (const entry of ended) {
+              const deleted = await this.deleteAnnouncement(channel, entry);
+              if (deleted) removed.add(entry.slug);
+              else undeletable.push(entry);
+            }
+
+            if (undeletable.length > 0) await channel.send(this.buildEndedPayload(undeletable));
+
+            config.seen = nextSeen;
+            config.lastPostedAt = new Date().toISOString();
+            await this.save();
+          } catch (error) {
+            // Keep only what reached the channel: posted bundles stay seen, the rest
+            // (and any ended bundle whose message is still there) is retried later.
+            const committed = { ...seenBefore };
+            for (const slug of posted) {
+              if (nextSeen[slug]) committed[slug] = nextSeen[slug];
+            }
+            for (const slug of removed) delete committed[slug];
+            config.seen = committed;
+            await this.save();
+            console.error(
+              `[humblebundle] guild ${guildId}: could not post alerts — ${error.message || error}`
             );
           }
+        }
 
-          const undeletable = [];
-          for (const entry of ended) {
-            const deleted = await this.deleteAnnouncement(channel, entry);
-            if (deleted) removed.add(entry.slug);
-            else undeletable.push(entry);
+        if (dailyDue) {
+          try {
+            await this.postDailyDigest(guildId, config, result);
+          } catch (error) {
+            console.error(
+              `[humblebundle] guild ${guildId}: could not update the daily digest — ${error.message || error}`
+            );
           }
-
-          if (undeletable.length > 0) await channel.send(this.buildEndedPayload(undeletable));
-
-          config.seen = nextSeen;
-          config.lastPostedAt = new Date().toISOString();
-          await this.save();
-        } catch (error) {
-          // Keep only what reached the channel: posted bundles stay seen, the rest
-          // (and any ended bundle whose message is still there) is retried later.
-          const committed = { ...seenBefore };
-          for (const slug of posted) {
-            if (nextSeen[slug]) committed[slug] = nextSeen[slug];
-          }
-          for (const slug of removed) delete committed[slug];
-          config.seen = committed;
-          await this.save();
-          console.error(
-            `[humblebundle] guild ${guildId}: could not post alerts — ${error.message || error}`
-          );
         }
       }
     } finally {
       this.pollInFlight = false;
     }
+  }
+
+  /**
+   * Create or edit the daily digest in place. Editing (rather than posting a
+   * new copy every day) keeps one current message set in the channel and does
+   * not require Manage Messages for the common path.
+   */
+  async postDailyDigest(guildId, config, result) {
+    if (!config?.channelId) throw new Error('no Humble Bundle channel configured');
+
+    const channel = await fetchChannelSafe(this.client, config.channelId);
+    if (!channel || !channel.isTextBased()) {
+      throw new Error('channel is not a usable text channel');
+    }
+
+    const bundles = Array.isArray(result?.bundles) ? result.bundles : [];
+    const payloads = buildDigestPayloads(bundles, {
+      types: sanitizeTypes(config.types),
+      fetchedAt: result?.fetchedAt || new Date().toISOString(),
+      title: 'Daily Humble Bundle update',
+      note: 'prices included',
+      compact: true,
+    });
+
+    const previous = Array.isArray(config.digestMessageIds) ? [...config.digestMessageIds] : [];
+    const ids = [];
+
+    for (let index = 0; index < payloads.length; index += 1) {
+      const payload = payloads[index];
+      let message = null;
+
+      if (previous[index]) {
+        try {
+          message = await channel.messages.fetch(previous[index]);
+          await message.edit(payload);
+        } catch {
+          message = null;
+        }
+      }
+
+      if (!message) message = await channel.send(payload);
+      if (message?.id) ids.push(message.id);
+    }
+
+    // Remove stale digest messages when the bundle list shrinks.
+    for (const id of previous.slice(payloads.length)) {
+      try {
+        const message = await channel.messages.fetch(id);
+        await message.delete();
+      } catch {
+        // The message may already be gone or not deletable; not fatal.
+      }
+    }
+
+    config.digestMessageIds = ids;
+    config.lastDigestDate = localDateKey();
+    config.lastDigestAt = new Date().toISOString();
+    await this.save();
+
+    return { messages: ids.length, bundles: bundles.length };
+  }
+
+  /** Force the daily digest now (setup action / manual command). */
+  async postDigestNow(guildId) {
+    const config = this.data.guilds[guildId];
+    if (!config?.channelId) throw new Error('Pick the Humble Bundle channel first');
+
+    const result = await this.fetcher({
+      types: sanitizeTypes(config.types),
+      force: true,
+    });
+    return this.postDailyDigest(guildId, config, result);
   }
 
   /**
@@ -368,6 +524,10 @@ class HumbleBundleAlertsManager {
       enabled: config.enabled !== false,
       types: sanitizeTypes(config.types),
       tracked: seen.length,
+      dailyEnabled: config.dailyEnabled === true,
+      dailyHour: clampDailyHour(config.dailyHour),
+      lastDigestAt: config.lastDigestAt || null,
+      digestMessages: Array.isArray(config.digestMessageIds) ? config.digestMessageIds.length : 0,
       lastCheckedAt: config.lastCheckedAt || null,
       lastPostedAt: config.lastPostedAt || null,
       nextEndAt: nextEnd ? new Date(nextEnd).toISOString() : null,
@@ -378,4 +538,8 @@ class HumbleBundleAlertsManager {
 module.exports = new HumbleBundleAlertsManager();
 module.exports.HumbleBundleAlertsManager = HumbleBundleAlertsManager;
 module.exports.sanitizeTypes = sanitizeTypes;
+module.exports.shouldPostDailyDigest = shouldPostDailyDigest;
+module.exports.clampDailyHour = clampDailyHour;
+module.exports.localDateKey = localDateKey;
 module.exports.POLL_INTERVAL = POLL_INTERVAL;
+module.exports.DEFAULT_DAILY_HOUR = DEFAULT_DAILY_HOUR;

@@ -164,6 +164,120 @@ test('normalizeBundle marks ended bundles and tolerates bad dates', () => {
   assert.strictEqual(broken.ended, false);
 });
 
+test('normalizeBundle extracts tier prices and per-game MSRP', () => {
+  const page = {
+    slug: 'priced',
+    title: 'Priced Bundle',
+    endDate: '2026-11-27T05:00:00.000Z',
+    value: { amount: 59.97, currencyCode: 'USD' },
+    totalItems: 3,
+    tiers: [
+      {
+        id: '1',
+        price: { amount: 13.89, currencyCode: 'EUR' },
+        bundleItems: [
+          { title: 'Game A', msrp: { amount: 19.99, currencyCode: 'USD' } },
+          { title: 'Game B', msrp: { amount: 9.99, currencyCode: 'USD' } },
+        ],
+      },
+      {
+        id: '2',
+        price: { amount: 23.15, currencyCode: 'EUR' },
+        bundleItems: [
+          { title: 'Game C', msrp: { amount: 29.99, currencyCode: 'USD' } },
+          undefined,
+          undefined,
+        ],
+      },
+    ],
+  };
+
+  const bundle = hb.normalizeBundle(page, 'games');
+
+  assert.strictEqual(bundle.tiers.length, 2);
+  assert.strictEqual(bundle.tiers[0].cumulativeItems.length, 2);
+  assert.strictEqual(bundle.tiers[1].cumulativeItems.length, 3);
+  assert.deepStrictEqual(bundle.tiers[0].price, { amount: 13.89, currency: 'EUR' });
+  assert.strictEqual(bundle.items.length, 3);
+  assert.deepStrictEqual(bundle.items[2].msrp, { amount: 29.99, currency: 'USD' });
+  assert.strictEqual(bundle.totalItems, 3);
+});
+
+test('buildBundleEmbed lists tier prices and every game price', () => {
+  const bundle = {
+    slug: 'priced',
+    title: 'Priced Bundle',
+    url: 'https://www.humblebundle.com/games/priced',
+    type: 'games',
+    endDate: new Date(Date.now() + 3600000),
+    remainingMs: 3600000,
+    value: { amount: 59.97, currency: 'USD' },
+    tiers: [
+      {
+        name: 'Tier 1',
+        price: { amount: 13.89, currency: 'EUR' },
+        cumulativeItems: [
+          { title: 'Game A', msrp: { amount: 19.99, currency: 'USD' } },
+          { title: 'Game B', msrp: { amount: 9.99, currency: 'USD' } },
+        ],
+      },
+      {
+        name: 'Tier 2',
+        price: { amount: 23.15, currency: 'EUR' },
+        cumulativeItems: [
+          { title: 'Game A', msrp: { amount: 19.99, currency: 'USD' } },
+          { title: 'Game B', msrp: { amount: 9.99, currency: 'USD' } },
+          { title: 'Game C', msrp: { amount: 29.99, currency: 'USD' } },
+        ],
+      },
+    ],
+    items: [
+      { title: 'Game A', msrp: { amount: 19.99, currency: 'USD' } },
+      { title: 'Game B', msrp: { amount: 9.99, currency: 'USD' } },
+      { title: 'Game C', msrp: { amount: 29.99, currency: 'USD' } },
+    ],
+  };
+
+  const embed = hb.buildBundleEmbed(bundle).data;
+  const fields = embed.fields.map((field) => ({ name: field.name, value: field.value }));
+
+  assert.strictEqual(fields[0].name, '💳 Bundle prices');
+  assert.ok(fields[0].value.includes('€13.89'));
+  assert.ok(fields[0].value.includes('€23.15'));
+  assert.ok(fields[1].name.includes('Games & prices'));
+  assert.ok(fields[1].value.includes('Game A — MSRP **$19.99**'));
+  assert.ok(fields[1].value.includes('Game C — MSRP **$29.99**'));
+});
+
+test('buildDigestPayloads compact mode keeps every bundle and game price', () => {
+  const bundle = {
+    slug: 'priced',
+    title: 'Priced Bundle',
+    url: 'https://www.humblebundle.com/games/priced',
+    type: 'games',
+    endDate: new Date(Date.now() + 3600000),
+    remainingMs: 3600000,
+    tiers: [{ name: 'Tier 1', price: { amount: 13.89, currency: 'EUR' }, cumulativeItems: [] }],
+    items: [
+      { title: 'Game A', msrp: { amount: 19.99, currency: 'USD' } },
+      { title: 'Game B', msrp: { amount: 9.99, currency: 'USD' } },
+    ],
+  };
+
+  const payloads = hb.buildDigestPayloads([bundle], {
+    types: ['games'],
+    fetchedAt: new Date().toISOString(),
+    compact: true,
+  });
+  const field = payloads[0].embeds[0].data.fields[0];
+
+  assert.strictEqual(payloads.length, 1);
+  assert.ok(field.name.includes('Priced Bundle'));
+  assert.ok(field.value.includes('€13.89'));
+  assert.ok(field.value.includes('Game A ($19.99)'));
+  assert.ok(field.value.includes('Game B ($9.99)'));
+});
+
 test('sortBundles puts the soonest-ending first and ended ones last', () => {
   const now = Date.now();
   const make = (slug, days, ended = false) => ({
@@ -401,6 +515,29 @@ test('command exposes name, aliases and usage', () => {
   assert.strictEqual(command.name, 'humblebundle');
   assert.ok(command.aliases.includes('humble'));
   assert.ok(command.usage.includes('!humblebundle'));
+  assert.strictEqual(typeof command.execute, 'function');
+});
+
+test('slash command exposes browse, alerts, status, off and digest', () => {
+  const command = require('../slashCommands/utility/humblebundle');
+  const json = command.data.toJSON();
+
+  assert.strictEqual(json.name, 'humblebundle');
+  assert.deepStrictEqual(
+    json.options.map((option) => option.name),
+    ['browse', 'alerts', 'status', 'off', 'digest']
+  );
+
+  const browse = json.options.find((option) => option.name === 'browse');
+  const type = browse.options.find((option) => option.name === 'type');
+  assert.deepStrictEqual(
+    type.choices.map((choice) => choice.value),
+    ['games', 'books', 'software', 'all']
+  );
+
+  const alerts = json.options.find((option) => option.name === 'alerts');
+  const channel = alerts.options.find((option) => option.name === 'channel');
+  assert.strictEqual(channel.required, true);
   assert.strictEqual(typeof command.execute, 'function');
 });
 

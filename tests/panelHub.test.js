@@ -46,9 +46,10 @@ const guild = {
 console.log('\n=== Settings engine ===');
 
 test('engine exposes the full category catalog', () => {
-  assert.strictEqual(engine.CATEGORY_IDS.length, 17);
+  assert.strictEqual(engine.CATEGORY_IDS.length, 18);
   assert.ok(engine.CATEGORY_IDS.includes('welcome'));
   assert.ok(engine.CATEGORY_IDS.includes('alerts'));
+  assert.ok(engine.CATEGORY_IDS.includes('bundles'));
   assert.ok(engine.CATEGORY_IDS.includes('minecraft'));
   assert.ok(engine.CATEGORY_IDS.includes('steam'));
   assert.ok(engine.CATEGORY_IDS.includes('telegram'));

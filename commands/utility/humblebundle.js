@@ -167,6 +167,7 @@ async function handleSet(message, args) {
     .setDescription(
       [
         `Every new bundle gets its own message in <#${channel.id}>.`,
+        "A daily digest is edited with current bundle prices and every game's MSRP.",
         'When a bundle ends, the bot deletes its message, so the channel only shows what is live.',
         'Needs **Manage Messages** to remove the ended ones.',
       ].join('\n')
@@ -181,7 +182,7 @@ async function handleSet(message, args) {
       }
     )
     .setFooter({
-      text: 'Checks every 30 minutes · change types with !humblebundle set #channel all',
+      text: 'Checks every 30 minutes · daily digest at 09:00 bot time · !humblebundle set #channel all',
     })
     .setTimestamp();
 
@@ -208,10 +209,17 @@ async function handleStatus(message) {
       { name: 'Status', value: status.enabled ? 'Enabled' : 'Paused', inline: true },
       { name: 'Types', value: typeLabel(status.types), inline: true },
       { name: 'Tracked', value: `${status.tracked} bundle(s)`, inline: true },
+      {
+        name: 'Daily update',
+        value: status.dailyEnabled
+          ? `✅ ${String(status.dailyHour).padStart(2, '0')}:00 · ${status.digestMessages} message(s)`
+          : '❌ Off',
+        inline: true,
+      },
       { name: 'Last checked', value: unix(status.lastCheckedAt), inline: true },
       { name: 'Next bundle ends', value: unix(status.nextEndAt), inline: true }
     )
-    .setFooter({ text: 'Checks every 30 minutes' })
+    .setFooter({ text: 'New bundles every 30 minutes · daily price digest' })
     .setTimestamp();
 
   return message.reply({ embeds: [embed] });

@@ -309,13 +309,15 @@ ttt.js               Tic Tac Toe
 
 ### Alerts & External APIs
 
-| File                             | Purpose                   |
-| -------------------------------- | ------------------------- |
-| `steamFreeGamesAlertsManager.js` | Steam free games notifier |
-| `steamGameUpdatesManager.js`     | Steam game update alerts  |
-| `epicGamesAlertsManager.js`      | Epic Games deals          |
-| `minecraftStatusManager.js`      | Minecraft server status   |
-| `liveAlertsManager.js`           | Live event alerts         |
+| File                             | Purpose                      |
+| -------------------------------- | ---------------------------- |
+| `steamFreeGamesAlertsManager.js` | Steam free games notifier    |
+| `steamGameUpdatesManager.js`     | Steam game update alerts     |
+| `epicGamesAlertsManager.js`      | Epic Games deals             |
+| `humbleBundle.js`                | Humble bundle listing/prices |
+| `humbleBundleAlerts.js`          | Humble daily digest/alerts   |
+| `minecraftStatusManager.js`      | Minecraft server status      |
+| `liveAlertsManager.js`           | Live event alerts            |
 
 ### System Utilities
 

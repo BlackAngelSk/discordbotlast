@@ -12,7 +12,14 @@ const path = require('path');
 
 const alertsModule = require('../utils/bundles/humbleBundleAlerts');
 
-const { HumbleBundleAlertsManager, sanitizeTypes, POLL_INTERVAL } = alertsModule;
+const {
+  HumbleBundleAlertsManager,
+  sanitizeTypes,
+  shouldPostDailyDigest,
+  localDateKey,
+  clampDailyHour,
+  POLL_INTERVAL,
+} = alertsModule;
 
 let passed = 0;
 let failed = 0;
@@ -37,6 +44,11 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
 function makeBundle(slug, { hours = 72, title = `Bundle ${slug}`, type = 'games' } = {}) {
+  const item = {
+    title: `Game ${slug}`,
+    msrp: { amount: 19.99, currency: 'USD' },
+  };
+
   return {
     slug,
     type,
@@ -48,6 +60,14 @@ function makeBundle(slug, { hours = 72, title = `Bundle ${slug}`, type = 'games'
     remainingMs: hours * HOUR,
     ended: hours <= 0,
     value: { amount: 100, currency: 'USD' },
+    tiers: [
+      {
+        name: 'Tier 1',
+        price: { amount: 5, currency: 'EUR' },
+        cumulativeItems: [item],
+      },
+    ],
+    items: [item],
     image: null,
   };
 }
@@ -63,28 +83,53 @@ function makeManager() {
 function makeClient(channelId = 'chan-1') {
   const sent = [];
   const deleted = [];
+  const edits = [];
+  const messages = new Map();
   let nextId = 1000;
 
   const channel = {
     id: channelId,
     isTextBased: () => true,
     send: async (payload) => {
-      sent.push(payload);
-      return { id: `msg-${(nextId += 1)}` };
-    },
-    messages: {
-      fetch: async (id) => ({
+      const id = `msg-${(nextId += 1)}`;
+      const message = {
         id,
+        payload,
+        edit: async (nextPayload) => {
+          edits.push({ id, payload: nextPayload });
+          message.payload = nextPayload;
+        },
         delete: async () => {
           deleted.push(id);
+          messages.delete(id);
         },
-      }),
+      };
+      messages.set(id, message);
+      sent.push(payload);
+      return message;
+    },
+    messages: {
+      fetch: async (id) => {
+        if (!messages.has(id)) {
+          const message = {
+            id,
+            edit: async (payload) => edits.push({ id, payload }),
+            delete: async () => {
+              deleted.push(id);
+              messages.delete(id);
+            },
+          };
+          messages.set(id, message);
+        }
+        return messages.get(id);
+      },
     },
   };
 
   return {
     sent,
     deleted,
+    edits,
     client: { channels: { cache: new Map([[channelId, channel]]) } },
   };
 }
@@ -103,6 +148,40 @@ test('sanitizeTypes normalises input', () => {
 
 test('polling runs every 30 minutes', () => {
   assert.strictEqual(POLL_INTERVAL, 30 * 60 * 1000);
+});
+
+test('shouldPostDailyDigest respects the enabled flag, local hour and day key', () => {
+  const config = {
+    channelId: 'chan-1',
+    dailyEnabled: true,
+    dailyHour: 9,
+    lastDigestDate: null,
+  };
+
+  assert.strictEqual(shouldPostDailyDigest(config, new Date(2026, 11, 5, 10, 0, 0)), true);
+  assert.strictEqual(
+    shouldPostDailyDigest(config, new Date(2026, 11, 5, 8, 0, 0)),
+    false,
+    'before the configured hour'
+  );
+  assert.strictEqual(
+    shouldPostDailyDigest({ ...config, lastDigestDate: '2026-12-05' }, new Date(2026, 11, 5, 10)),
+    false,
+    'already posted today'
+  );
+  assert.strictEqual(
+    shouldPostDailyDigest({ ...config, dailyEnabled: false }, new Date(2026, 11, 5, 10)),
+    false,
+    'explicitly disabled'
+  );
+  assert.strictEqual(
+    shouldPostDailyDigest({ ...config, channelId: null }, new Date(2026, 11, 5, 10)),
+    false,
+    'no channel'
+  );
+  assert.strictEqual(localDateKey(new Date(2026, 11, 5, 23, 59)), '2026-12-05');
+  assert.strictEqual(clampDailyHour(25), 9);
+  assert.strictEqual(clampDailyHour(-1), 9);
 });
 
 // ============================================================
@@ -198,6 +277,8 @@ test('enable seeds live bundles so setup does not spam the channel', async () =>
   assert.strictEqual(result.seeded, 2);
   assert.strictEqual(manager.getGuildConfig('guild-1').channelId, 'chan-1');
   assert.deepStrictEqual(manager.getGuildConfig('guild-1').types, ['games', 'books', 'software']);
+  assert.strictEqual(manager.getGuildConfig('guild-1').dailyEnabled, true);
+  assert.strictEqual(manager.getGuildConfig('guild-1').dailyHour, 9);
   assert.deepStrictEqual(Object.keys(manager.getGuildConfig('guild-1').seen).sort(), [
     'alpha',
     'beta',
@@ -215,6 +296,34 @@ test('enable survives a fetch failure and still stores the channel', async () =>
 
   assert.strictEqual(result.seeded, 0);
   assert.strictEqual(manager.getGuildConfig('guild-1').channelId, 'chan-1');
+});
+
+test('updateConfig patches types, daily settings and enabled state', async () => {
+  const manager = makeManager();
+  manager.data.guilds['guild-1'] = {
+    channelId: 'chan-1',
+    types: ['games'],
+    enabled: true,
+    dailyEnabled: false,
+    dailyHour: 9,
+    seen: {},
+  };
+
+  const updated = await manager.updateConfig('guild-1', {
+    types: ['books', 'software'],
+    dailyEnabled: true,
+    dailyHour: 18,
+    enabled: false,
+  });
+
+  assert.deepStrictEqual(updated.types, ['books', 'software']);
+  assert.strictEqual(updated.dailyEnabled, true);
+  assert.strictEqual(updated.dailyHour, 18);
+  assert.strictEqual(updated.enabled, false);
+  await assert.rejects(
+    () => manager.updateConfig('missing', { enabled: true }),
+    /Pick the Humble Bundle channel first/
+  );
 });
 
 // ============================================================
@@ -248,6 +357,74 @@ test('poll posts one message per new bundle and remembers its id', async () => {
 
   await manager.poll();
   assert.strictEqual(sent.length, 2, 'no repeat announcement');
+});
+
+test('poll creates the daily digest once and edits it the next day', async () => {
+  const manager = makeManager();
+  const { client, sent, edits } = makeClient();
+  manager.client = client;
+
+  const bundle = makeBundle('alpha');
+  manager.fetcher = async () => ({
+    bundles: [bundle],
+    fetchedAt: new Date().toISOString(),
+  });
+
+  manager.data.guilds['guild-1'] = {
+    channelId: 'chan-1',
+    types: ['games'],
+    enabled: true,
+    seen: { alpha: manager.toSeenEntry(bundle) },
+    dailyEnabled: true,
+    dailyHour: 0,
+    lastDigestDate: null,
+  };
+
+  await manager.poll();
+
+  assert.strictEqual(sent.length, 1, 'only the digest is posted, not a duplicate alert');
+  const embed = sent[0].embeds[0].data;
+  assert.ok(embed.title.includes('Daily Humble Bundle update'));
+  assert.ok(embed.fields[0].value.includes('€5.00'), 'tier price in the digest');
+  assert.ok(embed.fields[0].value.includes('Game alpha ($19.99)'), 'game MSRP in the digest');
+
+  const config = manager.getGuildConfig('guild-1');
+  assert.ok(config.lastDigestDate, 'day marked');
+  assert.strictEqual(config.digestMessageIds.length, 1);
+
+  await manager.poll();
+  assert.strictEqual(sent.length, 1, 'same day does not post again');
+
+  config.lastDigestDate = '2000-01-01';
+  await manager.poll();
+  assert.strictEqual(sent.length, 1, 'next day edits the existing digest');
+  assert.strictEqual(edits.length, 1);
+  assert.ok(edits[0].payload.embeds[0].data.fields[0].value.includes('Game alpha'));
+});
+
+test('postDigestNow posts/edits the digest on demand', async () => {
+  const manager = makeManager();
+  const { client, sent } = makeClient();
+  manager.client = client;
+  manager.fetcher = async () => ({
+    bundles: [makeBundle('alpha')],
+    fetchedAt: new Date().toISOString(),
+  });
+  manager.data.guilds['guild-1'] = {
+    channelId: 'chan-1',
+    types: ['games'],
+    enabled: true,
+    dailyEnabled: true,
+    dailyHour: 9,
+    seen: {},
+  };
+
+  const result = await manager.postDigestNow('guild-1');
+
+  assert.strictEqual(result.messages, 1);
+  assert.strictEqual(result.bundles, 1);
+  assert.strictEqual(sent.length, 1);
+  assert.ok(manager.getGuildConfig('guild-1').lastDigestDate);
 });
 
 test('poll deletes the announcement message when a bundle ends', async () => {

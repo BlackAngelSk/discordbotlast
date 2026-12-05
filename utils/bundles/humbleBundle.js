@@ -28,6 +28,11 @@ const TYPE_BUNDLE_LABELS = {
   software: 'Software bundle',
 };
 const TYPE_EMOJI = { games: '🎮', books: '📚', software: '💻' };
+const TYPE_ITEM_LABELS = {
+  games: 'Games & prices',
+  books: 'Items & prices',
+  software: 'Items & prices',
+};
 const DEFAULT_TYPE = 'games';
 
 const REQUEST_TIMEOUT_MS = 25000;
@@ -234,6 +239,9 @@ function buildBundleEmbed(
     .setDescription(buildBundleCard(bundle, 0, { soonMs }).value)
     .setTimestamp();
 
+  const priceFields = buildBundlePriceFields(bundle);
+  if (priceFields.length > 0) embed.addFields(priceFields);
+
   if (showType) {
     const label = TYPE_BUNDLE_LABELS[bundle.type] || TYPE_BUNDLE_LABELS.games;
     const emoji = TYPE_EMOJI[bundle.type] || TYPE_EMOJI.games;
@@ -271,6 +279,133 @@ function chunkEmbeds(embeds, { maxEmbeds = 10, maxChars = 5500 } = {}) {
   return chunks.length > 0 ? chunks : [[]];
 }
 
+/**
+ * Daily digest (or a manual browse) with one embed per bundle. Every embed
+ * carries the tier prices and each item's MSRP via buildBundleEmbed().
+ *
+ * `compact` packs one field per bundle into a few embeds instead of one embed
+ * per bundle; the daily channel digest uses it to keep the post small while
+ * still listing every game and price.
+ *
+ * @param {object[]} bundles
+ * @param {{ types?: string[], fetchedAt?: string, title?: string, note?: string|null, compact?: boolean }} [options]
+ */
+function buildDigestPayloads(
+  bundles,
+  {
+    types = [DEFAULT_TYPE],
+    fetchedAt = new Date().toISOString(),
+    title = 'Daily Humble Bundle update',
+    note = null,
+    compact = false,
+  } = {}
+) {
+  const list = Array.isArray(bundles) ? bundles : [];
+  const typeText =
+    types.length === BUNDLE_TYPES.length
+      ? 'all types'
+      : types.map((type) => TYPE_LABELS[type] || type).join(' + ');
+
+  const embeds = compact
+    ? buildCompactDigestEmbeds(list, title)
+    : list.map((bundle, index) => buildBundleEmbed(bundle, { index, showType: types.length > 1 }));
+
+  if (embeds.length === 0) {
+    embeds.push(
+      new EmbedBuilder()
+        .setColor(0x4e5058)
+        .setTitle(title)
+        .setDescription('📭 No active bundles in this category right now.')
+    );
+  } else {
+    embeds[embeds.length - 1].setFooter({
+      text: `${title} · ${list.length} bundle(s) · ${typeText} · updated ${new Date(
+        fetchedAt
+      ).toLocaleString('en-GB')}`,
+    });
+  }
+
+  const header = [`🎁 **${title}**`, `**${list.length}** active`, typeText, note]
+    .filter(Boolean)
+    .join(' · ');
+
+  return chunkEmbeds(embeds).map((chunk, index) => ({
+    ...(index === 0 ? { content: header } : {}),
+    embeds: chunk,
+  }));
+}
+
+/** One compact field for a bundle: tier prices + every game's price. */
+function buildCompactBundleField(bundle) {
+  const lines = [];
+  const typeEmoji = TYPE_EMOJI[bundle.type] || '🎁';
+
+  if (bundle.endDate) {
+    const unix = Math.floor(bundle.endDate.getTime() / 1000);
+    lines.push(`⏳ **${formatRemaining(bundle.remainingMs)}** left · ends <t:${unix}:d>`);
+  } else {
+    lines.push('⏳ No end date announced');
+  }
+
+  const tiers = Array.isArray(bundle.tiers) ? bundle.tiers : [];
+  if (tiers.length > 0) {
+    const prices = tiers.map((tier) => formatMoney(tier.price) || 'price not listed');
+    lines.push(`💳 ${prices.join(' / ')}`);
+  }
+
+  const items = Array.isArray(bundle.items) ? bundle.items : [];
+  if (items.length > 0) {
+    const parts = [];
+    let length = 0;
+    for (const item of items) {
+      const price = formatMoney(item.msrp);
+      const part = `${item.title}${price ? ` (${price})` : ''}`;
+      if (length + part.length + 3 > 850 && parts.length > 0) break;
+      parts.push(part);
+      length += part.length + 3;
+    }
+    const omitted = items.length - parts.length;
+    lines.push(`🎮 ${parts.join(' · ')}${omitted > 0 ? ` … +${omitted} more` : ''}`);
+  }
+
+  lines.push(`[Open bundle](${bundle.url})`);
+
+  return {
+    name: `${typeEmoji} ${truncate(bundle.title, 240)}`,
+    value: truncate(lines.join('\n'), 1024),
+    inline: false,
+  };
+}
+
+/** Pack compact bundle fields into embeds that stay under Discord's limits. */
+function buildCompactDigestEmbeds(bundles, title) {
+  const list = Array.isArray(bundles) ? bundles : [];
+  if (list.length === 0) return [];
+
+  const embeds = [];
+  let fields = [];
+  let chars = 0;
+
+  const flush = () => {
+    if (fields.length === 0) return;
+    const embed = new EmbedBuilder().setColor(0xcc2929).setTitle(title).addFields(fields);
+    embeds.push(embed);
+    fields = [];
+    chars = 0;
+  };
+
+  for (const bundle of list) {
+    const field = buildCompactBundleField(bundle);
+    const cost = field.name.length + field.value.length;
+    if (fields.length > 0 && (fields.length >= 24 || chars + cost > 4800)) flush();
+    fields.push(field);
+    chars += cost;
+  }
+
+  flush();
+  return embeds;
+}
+
 function formatRemaining(ms) {
   if (!Number.isFinite(ms) || ms <= 0) return 'ended';
 
@@ -284,12 +419,182 @@ function formatRemaining(ms) {
   return `${minutes}m`;
 }
 
+/** `{ amount: 19.99, currencyCode: 'USD' }` -> `$19.99` (best effort). */
+function formatMoney(money) {
+  if (!money || !Number.isFinite(Number(money.amount))) return null;
+
+  const amount = Number(money.amount);
+  const currency = String(money.currency || 'USD').toUpperCase();
+
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency,
+      maximumFractionDigits: 2,
+    }).format(amount);
+  } catch {
+    return `${amount.toFixed(2)} ${currency}`;
+  }
+}
+
+/** Normalise Humble's money objects; tolerate missing/odd values. */
+function normalizeMoney(money) {
+  if (!money || typeof money !== 'object') return null;
+
+  const amount = Number(money.amount);
+  if (!Number.isFinite(amount)) return null;
+
+  return {
+    amount,
+    currency: String(money.currencyCode || money.currency || 'USD').toUpperCase(),
+  };
+}
+
+function normalizeItem(item) {
+  if (!item || typeof item !== 'object') return null;
+
+  const title = String(item.title || '').trim();
+  if (!title) return null;
+
+  return {
+    title,
+    msrp: normalizeMoney(item.msrp),
+    platforms: Array.isArray(item.platforms) ? item.platforms : [],
+    delivery: Array.isArray(item.deliveryMethods) ? item.deliveryMethods : [],
+  };
+}
+
+/**
+ * Humble's `tiers` are cumulative but their `bundleItems` arrays can contain
+ * holes (`undefined`) and only list the new items for that tier. Build a
+ * cumulative item list per tier so "Tier 2 · 12 items" is truthful.
+ */
+function normalizeTiers(rawTiers) {
+  if (!Array.isArray(rawTiers)) return [];
+
+  const cumulative = [];
+  const seen = new Set();
+
+  return rawTiers.map((raw, index) => {
+    const ownItems = (Array.isArray(raw?.bundleItems) ? raw.bundleItems : [])
+      .map(normalizeItem)
+      .filter(Boolean);
+
+    for (const item of ownItems) {
+      const key = item.title.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        cumulative.push(item);
+      }
+    }
+
+    return {
+      id: raw?.id ?? String(index + 1),
+      name: raw?.name || `Tier ${index + 1}`,
+      price: normalizeMoney(raw?.price),
+      items: ownItems,
+      cumulativeItems: cumulative.slice(),
+    };
+  });
+}
+
+function uniqueItems(tiers) {
+  const seen = new Set();
+  const items = [];
+
+  for (const tier of tiers) {
+    for (const item of tier.cumulativeItems || []) {
+      const key = item.title.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        items.push(item);
+      }
+    }
+  }
+
+  return items;
+}
+
+/** Split long item lines into Discord-safe field values (<= 1024 chars). */
+function chunkLines(lines, maxChars = 1000) {
+  const chunks = [];
+  let current = [];
+  let size = 0;
+
+  for (const line of lines) {
+    const cost = String(line).length + 1;
+    if (current.length > 0 && size + cost > maxChars) {
+      chunks.push(current);
+      current = [];
+      size = 0;
+    }
+    current.push(line);
+    size += cost;
+  }
+
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
+/**
+ * Tier prices and per-item MSRP. Humble exposes the localized bundle price on
+ * each tier and a USD MSRP on each item; show both instead of only the
+ * headline "worth" total.
+ */
+function buildBundlePriceFields(bundle) {
+  const fields = [];
+  const tiers = Array.isArray(bundle?.tiers) ? bundle.tiers : [];
+
+  if (tiers.length > 0) {
+    const lines = tiers.map((tier, index) => {
+      const price = formatMoney(tier.price);
+      const count = (tier.cumulativeItems || tier.items || []).length;
+      const label = tier.name || `Tier ${index + 1}`;
+      const countLabel = count > 0 ? ` · ${count} item${count === 1 ? '' : 's'}` : '';
+      return `• ${price ? `**${price}**` : 'price not listed'} — ${label}${countLabel}`;
+    });
+    fields.push({
+      name: '💳 Bundle prices',
+      value: truncate(lines.join('\n'), 900),
+      inline: false,
+    });
+  }
+
+  const items = Array.isArray(bundle?.items) ? bundle.items : [];
+  if (items.length > 0) {
+    const lines = items.map((item) => {
+      const price = formatMoney(item.msrp);
+      return `• ${truncate(item.title, 90)}${price ? ` — MSRP **${price}**` : ''}`;
+    });
+    const chunks = chunkLines(lines, 900).slice(0, 3);
+    const label = TYPE_ITEM_LABELS[bundle.type] || 'Items & prices';
+    let shown = 0;
+
+    chunks.forEach((chunk, index) => {
+      let value = chunk.join('\n');
+      shown += chunk.length;
+      if (index === chunks.length - 1 && shown < lines.length) {
+        value += `\n… +${lines.length - shown} more`;
+      }
+      fields.push({
+        name: chunks.length > 1 ? `${label} (${index + 1}/${chunks.length})` : label,
+        value: truncate(value, 900),
+        inline: false,
+      });
+    });
+  }
+
+  return fields;
+}
+
 function normalizeBundle(page, type) {
   if (!page || !page.slug) return null;
 
   const endDate = page.endDate ? new Date(page.endDate) : null;
   const startDate = page.startDate ? new Date(page.startDate) : null;
   const validEnd = endDate && !Number.isNaN(endDate.getTime()) ? endDate : null;
+  const tiers = normalizeTiers(page.tiers);
+  const items = uniqueItems(tiers);
 
   return {
     slug: page.slug,
@@ -301,9 +606,10 @@ function normalizeBundle(page, type) {
     endDate: validEnd,
     remainingMs: validEnd ? validEnd.getTime() - Date.now() : null,
     ended: Boolean(validEnd && validEnd.getTime() <= Date.now()),
-    value: page.value?.amount
-      ? { amount: page.value.amount, currency: page.value.currencyCode || 'USD' }
-      : null,
+    value: normalizeMoney(page.value),
+    totalItems: Number(page.totalItems) || items.length,
+    tiers,
+    items,
     image: page.thumbnailImageUrl || page.logoImageUrl || null,
   };
 }
@@ -473,15 +779,21 @@ module.exports = {
   extractBundlePage,
   extractBundleSlugs,
   formatRemaining,
+  formatMoney,
+  normalizeMoney,
+  normalizeTiers,
+  buildBundlePriceFields,
   progressBar,
   timeFraction,
   paginate,
   buildBundleCard,
   buildBundleEmbed,
+  buildDigestPayloads,
   chunkEmbeds,
   TYPE_COLORS,
   TYPE_BUNDLE_LABELS,
   TYPE_LABELS,
+  TYPE_ITEM_LABELS,
   truncate,
   normalizeBundle,
   sortBundles,

@@ -49,29 +49,42 @@ Not every feature is available in both styles, but most major systems support on
 
 ## Deals and Bundles
 
-| Command                                  | Purpose                                                 |
-| ---------------------------------------- | ------------------------------------------------------- |
-| `!humblebundle [games\|books\|software]` | Active Humble Bundles, paginated, soonest ending first  |
-| `!humblebundle all`                      | Every active bundle type at once                        |
-| `!humblebundle refresh`                  | Bypass the 30-minute cache and re-fetch                 |
-| `!humblebundle set #channel [type]`      | Post new/ended bundles in that channel automatically    |
-| `!humblebundle status`                   | Show the alert channel, tracked bundles and next expiry |
-| `!humblebundle off`                      | Pause bundle alerts                                     |
+| Command                                  | Purpose                                                     |
+| ---------------------------------------- | ----------------------------------------------------------- |
+| `/humblebundle browse [type] [refresh]`  | Slash browser with tier prices and every game's MSRP        |
+| `/humblebundle alerts channel:#deals`    | New-bundle alerts + daily price digest in that channel      |
+| `/humblebundle status`                   | Alert channel, types, daily digest state and next expiry    |
+| `/humblebundle digest`                   | Create/update the daily digest immediately                  |
+| `/humblebundle off`                      | Pause alerts and the daily digest                           |
+| `!humblebundle [games\|books\|software]` | Active Humble Bundles, soonest ending first                 |
+| `!humblebundle all`                      | Every active bundle type at once                            |
+| `!humblebundle refresh`                  | Bypass the 30-minute cache and re-fetch                     |
+| `!humblebundle set #channel [type]`      | Post new/ended bundles and the daily digest in that channel |
+| `!humblebundle status`                   | Show the alert channel, tracked bundles and next expiry     |
+| `!humblebundle off`                      | Pause bundle alerts                                         |
 
-Aliases: `!humble`, `!hb`, `!bundles`. Everything is posted at once — no pages or
-buttons. Every bundle gets its own embed, labelled with its kind (`🎮 Game
-bundle`, `📚 Book bundle`, `💻 Software bundle`), with its artwork, a
-remaining-time bar, the end date, the headline, listed value and a direct link.
-Discord allows 10 embeds per message, so a long list is spread over consecutive
-messages automatically. Admins (Manage Server) get freshly fetched data on every run;
-everyone else is served the 30-minute cache.
+Aliases: `!humble`, `!hb`, `!bundles`. Every bundle gets its own embed,
+labelled with its kind (`🎮 Game bundle`, `📚 Book bundle`, `💻 Software
+bundle`), with its artwork, a remaining-time bar, the end date, the headline,
+listed value and a direct link. The embed also lists each tier's price and the
+MSRP of every game/item in the bundle. Discord allows 10 embeds per message, so
+a long list is spread over consecutive messages automatically. Admins (Manage
+Server) get freshly fetched data on every run; everyone else is served the
+30-minute cache.
 
-Alerts: `!humblebundle set #deals` points the bot at a channel. It checks every
-30 minutes, posts one embed per new bundle, and deletes that message when the
-bundle ends (falling back to a "bundle ended" notice if it lacks Manage
-Messages or the message is already gone). Existing bundles are seeded silently
-on setup, so enabling it never dumps the whole catalogue into the channel.
-State lives in `data/humbleBundleAlerts.json`.
+Alerts: `!humblebundle set #deals` or `/humblebundle alerts channel:#deals`
+points the bot at a channel. It checks every 30 minutes, posts one embed per
+new bundle, and deletes that message when the bundle ends (falling back to a
+"bundle ended" notice if it lacks Manage Messages or the message is already
+gone). Existing bundles are seeded silently on setup, so enabling it never
+dumps the whole catalogue into the channel.
+
+Daily digest: enabled by default when you set the channel (hour defaults to
+09:00 in the bot's local time). Once a day the bot creates or edits a compact
+message with every active bundle, all tier prices and every game's MSRP, so the
+channel stays current without reposting the whole catalogue. `/setup` →
+**Humble Bundle** exposes the channel, types, daily toggle, hour and an
+"Update digest now" action. State lives in `data/humbleBundleAlerts.json`.
 
 ## Moderation Commands
 

@@ -39,6 +39,8 @@ const suggestionManager = require('../automation/suggestionManager');
 const epicGamesAlertsManager = require('../steam/epicGamesAlertsManager');
 const steamFreeGamesAlertsManager = require('../steam/steamFreeGamesAlertsManager');
 const steamGameUpdatesManager = require('../steam/steamGameUpdatesManager');
+const humbleBundleAlerts = require('../bundles/humbleBundleAlerts');
+const { BUNDLE_TYPES } = require('../bundles/humbleBundle');
 const {
   minecraftStatusManager,
   DEFAULT_INTERVAL_MINUTES,
@@ -90,6 +92,7 @@ const CATEGORY_IDS = [
   'tickets',
   'suggestions',
   'alerts',
+  'bundles',
   'minecraft',
   'commands',
   'serverprofile',
@@ -113,6 +116,7 @@ const CATEGORY_LABELS = {
   tickets: 'Tickets',
   suggestions: 'Suggestions',
   alerts: 'Alerts (Epic / Steam)',
+  bundles: 'Humble Bundle',
   minecraft: 'Minecraft Server',
   commands: 'Custom Commands',
   serverprofile: 'Server Profile',
@@ -828,6 +832,101 @@ const SETTINGS = {
       run: async ({ guild, guildId }) => alertTestActions.sendSteamUpdatesTest(guild, guildId),
     },
   ],
+  bundles: [
+    {
+      key: 'humbleChannel',
+      kind: 'channel',
+      label: 'Humble Bundle channel',
+      hint: 'Daily price digest + new bundle alerts. Use the toggle below to pause.',
+      emoji: '🎁',
+      read: (g) => humbleBundleAlerts.getGuildConfig(g)?.channelId,
+      write: async (g, v) => {
+        if (!v) {
+          await humbleBundleAlerts.disable(g);
+          return;
+        }
+
+        const existing = humbleBundleAlerts.getGuildConfig(g);
+        await humbleBundleAlerts.enable(g, String(v), {
+          types: existing?.types,
+          dailyEnabled: existing?.dailyEnabled,
+          dailyHour: existing?.dailyHour,
+        });
+      },
+    },
+    {
+      key: 'humbleEnabled',
+      kind: 'toggle',
+      label: 'Bundle alerts',
+      hint: 'Pause new/ended alerts and the daily digest without losing the channel.',
+      emoji: '🔔',
+      read: (g) => {
+        const config = humbleBundleAlerts.getGuildConfig(g);
+        return Boolean(config?.channelId) && config.enabled !== false;
+      },
+      write: async (g, v) => {
+        const config = humbleBundleAlerts.getGuildConfig(g);
+        if (!config?.channelId) throw new Error('Pick the Humble Bundle channel first');
+        await humbleBundleAlerts.updateConfig(g, { enabled: Boolean(v) });
+      },
+    },
+    {
+      key: 'humbleTypes',
+      kind: 'string',
+      label: 'Bundle types',
+      hint: 'Comma-separated: games, books, software — or all.',
+      maxLength: 60,
+      emoji: '🎮',
+      read: (g) => (humbleBundleAlerts.getGuildConfig(g)?.types || ['games']).join(', '),
+      write: async (g, v) => {
+        const config = humbleBundleAlerts.getGuildConfig(g);
+        if (!config?.channelId) throw new Error('Pick the Humble Bundle channel first');
+        await humbleBundleAlerts.updateConfig(g, { types: parseBundleTypes(v) });
+      },
+    },
+    {
+      key: 'humbleDaily',
+      kind: 'toggle',
+      label: 'Daily price update',
+      hint: 'Edits one digest message every day with current bundle and game prices.',
+      emoji: '🗓️',
+      read: (g) => humbleBundleAlerts.getGuildConfig(g)?.dailyEnabled === true,
+      write: async (g, v) => {
+        const config = humbleBundleAlerts.getGuildConfig(g);
+        if (!config?.channelId) throw new Error('Pick the Humble Bundle channel first');
+        await humbleBundleAlerts.updateConfig(g, { dailyEnabled: Boolean(v) });
+      },
+    },
+    {
+      key: 'humbleHour',
+      kind: 'number',
+      label: 'Daily update hour',
+      hint: "0-23 in the bot's local time. Default 9.",
+      min: 0,
+      max: 23,
+      emoji: '⏰',
+      read: (g) => humbleBundleAlerts.getGuildConfig(g)?.dailyHour ?? 9,
+      write: async (g, v) => {
+        const config = humbleBundleAlerts.getGuildConfig(g);
+        if (!config?.channelId) throw new Error('Pick the Humble Bundle channel first');
+        await humbleBundleAlerts.updateConfig(g, { dailyHour: Number(v) });
+      },
+    },
+    {
+      key: 'humbleDigestNow',
+      kind: 'action',
+      label: 'Update digest now',
+      hint: 'Fetches current prices and creates/updates the digest immediately.',
+      emoji: '🔄',
+      run: async ({ guildId }) => {
+        const config = humbleBundleAlerts.getGuildConfig(guildId);
+        if (!config?.channelId) throw new Error('Pick the Humble Bundle channel first');
+
+        const result = await humbleBundleAlerts.postDigestNow(guildId);
+        return `✅ Updated ${result.messages} digest message(s) with ${result.bundles} bundle(s) in <#${config.channelId}>.`;
+      },
+    },
+  ],
   minecraft: [
     {
       key: 'mcEnabled',
@@ -1157,6 +1256,29 @@ async function updateSteamDealSetting(guildId, key, value) {
     throw new Error('Pick the Steam deals channel first');
   }
   await steamFreeGamesAlertsManager.updatePromoConfig(guildId, { [key]: value });
+}
+
+/**
+ * Parse "games, books" / "all" from the setup modal into a valid bundle type
+ * list. Throws a readable error instead of silently falling back to games.
+ *
+ * @param {unknown} value
+ * @returns {string[]}
+ */
+function parseBundleTypes(value) {
+  const tokens = String(value || '')
+    .toLowerCase()
+    .split(/[,\s]+/)
+    .map((token) => token.trim())
+    .filter(Boolean);
+
+  if (tokens.includes('all')) return [...BUNDLE_TYPES];
+
+  const types = tokens.filter((token) => BUNDLE_TYPES.includes(token));
+  if (types.length === 0) {
+    throw new Error('Use games, books, software or all');
+  }
+  return [...new Set(types)];
 }
 
 // ---------------------------------------------------------------------------

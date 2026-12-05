@@ -108,6 +108,7 @@ const CATEGORY_EMOJI = {
   tickets: '🎫',
   suggestions: '💡',
   alerts: '🔔',
+  bundles: '🎁',
   minecraft: '⛏️',
   commands: '⌨️',
   serverprofile: '🏷️',

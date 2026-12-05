@@ -171,9 +171,22 @@ Once the bot is online, a recommended setup sequence is:
 
 1. Run `/setup` or `!setup`
 2. Configure server behavior with `!config`
-3. Enable moderation rules with `/automod`
-4. Set a moderation log channel with `/modlog`
-5. Test a few commands such as `/help`, `/play`, and `/balance`
+3. Open **Humble Bundle** in `/setup` (or run `/humblebundle alerts channel:#deals`) to pick the digest channel, bundle types and daily update hour
+4. Enable moderation rules with `/automod`
+5. Set a moderation log channel with `/modlog`
+6. Test a few commands such as `/help`, `/play`, and `/balance`
+
+## Humble Bundle Digest
+
+`/humblebundle browse` lists every active bundle with each tier's price and every
+game's MSRP. For an automatic channel feed, use `/humblebundle alerts
+channel:#deals type:all` or `/setup` → **Humble Bundle**:
+
+- new bundles are announced within 30 minutes
+- once a day (default 09:00, bot local time) the bot creates or edits a compact
+  digest with all active bundles, tier prices and game prices
+- ended bundles are removed from the channel
+- **Update digest now** in the setup panel forces an immediate refresh
 
 ## Dashboard and Public API
 
