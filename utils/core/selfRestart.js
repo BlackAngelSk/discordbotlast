@@ -97,49 +97,69 @@ const launch = (confirmedDead) => {
   // (PowerShell Start-Process) so closing the console cannot kill the new bot.
   const startBatPath = path.join(cwd, 'start.bat');
   if (process.platform === 'win32' && fs.existsSync(startBatPath)) {
-    let launcher;
-    try {
-      launcher = spawn(process.env.ComSpec || 'cmd.exe', ['/c', 'start.bat', '--bg'], {
-        cwd,
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-        env: { ...process.env, BOT_NO_PAUSE: '1' },
-      });
-    } catch (error) {
-      appendErr('could not run start.bat --bg: ' + error.message);
-      return;
-    }
-
-    launcher.on('error', (error) => {
-      appendErr('could not run start.bat --bg: ' + error.message);
-    });
-    launcher.unref();
-    appendLog('launcher start.bat --bg spawned.');
-
-    const launchedAt = Date.now();
-    const checkLaunched = () => {
-      const newPid = readPidFile(path.join(cwd, 'bot.pid'));
-      if (newPid) {
-        appendLog('new bot launched (PID ' + newPid + ').');
-        setTimeout(() => {
-          if (isAlive(newPid)) {
-            appendLog('new bot is running (PID ' + newPid + ').');
-          } else {
-            appendErr('new bot exited immediately (PID ' + newPid + ').');
-          }
-          removeIfExists(markerPath);
-        }, 5000);
+    const retryOrFinish = (attempt, deadPid) => {
+      if (deadPid) {
+        removeStalePidFile(path.join(cwd, 'bot.pid'), deadPid);
+        removeStalePidFile(path.join(cwd, '.discord-bot.lock'), deadPid);
+      }
+      if (attempt >= 2) {
+        appendErr('start.bat --bg failed after ' + attempt + ' attempts; giving up.');
+        removeIfExists(markerPath);
         return;
       }
-      if (Date.now() - launchedAt < 30000) {
-        setTimeout(checkLaunched, 500);
-        return;
-      }
-      appendErr('start.bat --bg did not write bot.pid within 30s.');
-      removeIfExists(markerPath);
+      appendErr('retrying start.bat --bg (attempt ' + (attempt + 1) + ').');
+      setTimeout(() => startViaLauncher(attempt + 1), 3000);
     };
-    setTimeout(checkLaunched, 500);
+
+    const startViaLauncher = (attempt) => {
+      let launcher;
+      try {
+        launcher = spawn(process.env.ComSpec || 'cmd.exe', ['/c', 'start.bat', '--bg'], {
+          cwd,
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+          env: { ...process.env, BOT_NO_PAUSE: '1' },
+        });
+      } catch (error) {
+        appendErr('could not run start.bat --bg: ' + error.message);
+        retryOrFinish(attempt, null);
+        return;
+      }
+
+      launcher.on('error', (error) => {
+        appendErr('could not run start.bat --bg: ' + error.message);
+      });
+      launcher.unref();
+      appendLog('launcher start.bat --bg spawned (attempt ' + attempt + ').');
+
+      const launchedAt = Date.now();
+      const checkLaunched = () => {
+        const newPid = readPidFile(path.join(cwd, 'bot.pid'));
+        if (newPid) {
+          appendLog('new bot launched (PID ' + newPid + ').');
+          setTimeout(() => {
+            if (isAlive(newPid)) {
+              appendLog('new bot is running (PID ' + newPid + ').');
+              removeIfExists(markerPath);
+            } else {
+              appendErr('new bot exited immediately (PID ' + newPid + ').');
+              retryOrFinish(attempt, newPid);
+            }
+          }, 10000);
+          return;
+        }
+        if (Date.now() - launchedAt < 30000) {
+          setTimeout(checkLaunched, 500);
+          return;
+        }
+        appendErr('start.bat --bg did not write bot.pid within 30s.');
+        retryOrFinish(attempt, null);
+      };
+      setTimeout(checkLaunched, 500);
+    };
+
+    startViaLauncher(1);
     return;
   }
 

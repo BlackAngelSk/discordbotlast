@@ -96,7 +96,7 @@ PYTHON_EXE=
 GITHUB_TOKEN=
 ```
 
-Auto-update is on by default. When enabled, the bot periodically checks GitHub for new commits and applies updates with `self updater/updater.py`, then exits. PM2/systemd/Docker restart it there; plain `start.bat`/`start.sh` gets a detached restart helper that waits for the old process to exit and starts the bot again.
+Auto-update is on by default. When enabled, the bot periodically checks GitHub for new commits and applies updates with `self updater/updater.py`, then exits. PM2/systemd/Docker restart it there; plain `start.bat`/`start.sh` gets a detached restart helper that waits for the old process to exit and starts the bot again. On Windows the helper launches `start.bat --bg` through PowerShell `Start-Process`, retries once if the new process exits or never writes `bot.pid`, and logs every attempt to `bot.log`/`bot.err.log` — no keypress or manual restart is needed. The foreground window may stay open with a status message; closing it does not kill the background bot. Check it with `start.bat --status`.
 
 Before installing, the updater snapshots the program files for rollback. The snapshot
 skips `data/`, `node_modules/`, `logs/`, `.git/`, `*.log`, `*.lock` and `*.pid` so a

@@ -83,7 +83,8 @@ function resolvePythonExecutable() {
     console.warn(`Auto updater: PYTHON_EXE="${envExe}" did not run; trying auto-detection.`);
   }
 
-  const candidates = process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'];
+  const candidates =
+    process.platform === 'win32' ? ['python', 'py', 'python3'] : ['python3', 'python'];
   for (const candidate of candidates) {
     const probe = spawnSync(candidate, ['--version'], {
       windowsHide: true,

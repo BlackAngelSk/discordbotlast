@@ -78,6 +78,8 @@ test('self-restart helper clears stale locks and reports its result', () => {
     'start.bat --bg',
     'BOT_NO_PAUSE',
     'launcher start.bat --bg spawned',
+    'retrying start.bat --bg',
+    'failed after',
     'new bot launched',
     'new bot is running',
     'new bot exited immediately',
