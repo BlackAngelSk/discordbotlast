@@ -54,6 +54,7 @@ test('start.bat waits for the self-restart instead of pausing', () => {
     startBat.includes('Bot is running in the background'),
     'successful restart still closes the window without explaining it'
   );
+  assert.ok(startBat.includes('timeout /t 10'), 'successful restart still waits for a keypress');
 });
 
 test('start.bat shows a build stamp even without the artifact file', () => {

@@ -139,7 +139,7 @@ if exist ".self-restart" (
   if defined RESTARTED (
     echo [start] Bot is running in the background - this window can be closed.
     echo [start] Logs: start.bat --logs   Status: start.bat --status   Stop: start.bat --stop
-    call :maybe_pause
+    timeout /t 10 /nobreak >nul 2>nul
     exit /b 0
   )
   echo [start] The bot did not come back after the update. Last lines of bot.err.log:
