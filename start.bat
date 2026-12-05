@@ -144,7 +144,12 @@ if exist ".self-restart" (
   )
   echo [start] The bot did not come back after the update. Last lines of bot.err.log:
   powershell -NoProfile -Command "Get-Content -Path 'bot.err.log' -Tail 15" 2>nul
-  goto :fail
+  echo [start] Trying a background start...
+  call :do_bg
+  if errorlevel 1 goto :fail
+  echo [start] Bot started in the background after the update.
+  timeout /t 10 /nobreak >nul 2>nul
+  exit /b 0
 )
 if not "!EXIT_CODE!"=="0" echo [start] Bot exited with code !EXIT_CODE!.
 call :maybe_pause

@@ -233,7 +233,16 @@ const waitForExit = () => {
         launch(true);
         return;
       }
-      appendErr('old PID ' + pid + ' is still alive after 30s; not starting a duplicate.');
+      if (lockPid === pid) {
+        // Windows can keep a dead PID visible (PID reuse/EPERM). The lock still
+        // names the old bot, so clear that stale lock and recover instead of
+        // leaving the bot down until someone restarts the VM.
+        appendErr('old PID ' + pid + ' still reports alive after 30s; clearing its stale lock and starting anyway.');
+        removeStalePidFile(path.join(cwd, '.discord-bot.lock'), pid);
+        launch(true);
+        return;
+      }
+      appendErr('another bot instance is already running (PID ' + lockPid + '); not starting.');
       removeIfExists(markerPath);
       return;
     }

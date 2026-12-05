@@ -55,6 +55,8 @@ test('start.bat waits for the self-restart instead of pausing', () => {
     'successful restart still closes the window without explaining it'
   );
   assert.ok(startBat.includes('timeout /t 10'), 'successful restart still waits for a keypress');
+  assert.ok(startBat.includes('Trying a background start'), 'no fallback when the helper fails');
+  assert.ok(startBat.includes('call :do_bg'), 'fallback does not use the background launcher');
 });
 
 test('start.bat shows a build stamp even without the artifact file', () => {
@@ -81,6 +83,7 @@ test('self-restart helper clears stale locks and reports its result', () => {
     'launcher start.bat --bg spawned',
     'retrying start.bat --bg',
     'failed after',
+    'clearing its stale lock',
     'new bot launched',
     'new bot is running',
     'new bot exited immediately',
