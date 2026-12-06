@@ -46,6 +46,7 @@ const bundlePage = {
   value: { amount: 178, currencyCode: 'USD' },
   tiers: [{ name: 'Tier 1', items: [{ title: 'Game A' }] }],
   logoImageUrl: 'https://hb.imgix.net/logo.png',
+  thumbnailImageUrl: 'https://hb.imgix.net/banner.jpg',
 };
 
 const bundleHtml = buildPage([
@@ -151,6 +152,8 @@ test('normalizeBundle maps dates, url and value', () => {
   assert.strictEqual(bundle.endDate.toISOString(), '2026-11-27T05:00:00.000Z');
   assert.deepStrictEqual(bundle.value, { amount: 178, currency: 'USD' });
   assert.strictEqual(typeof bundle.remainingMs, 'number');
+  assert.strictEqual(bundle.image, 'https://hb.imgix.net/banner.jpg');
+  assert.strictEqual(bundle.logo, 'https://hb.imgix.net/logo.png');
 });
 
 test('normalizeBundle marks ended bundles and tolerates bad dates', () => {
@@ -402,7 +405,8 @@ test('buildBundleEmbed renders exactly one bundle per embed', () => {
   assert.strictEqual(embed.title, '3. ⏰ Alpha Bundle');
   assert.strictEqual(embed.url, bundle.url);
   assert.strictEqual(embed.color.toString(16), '1f6feb', 'books colour');
-  assert.strictEqual(embed.thumbnail.url, bundle.image);
+  assert.strictEqual(embed.image.url, bundle.image);
+  assert.strictEqual(embed.thumbnail, undefined, 'no logo in this fixture');
   assert.strictEqual(embed.fields, undefined, 'no fields — one bundle per embed');
   assert.ok(embed.description.includes('**5h 0m** left'));
   assert.ok(embed.description.includes('ends <t:'));
@@ -410,7 +414,7 @@ test('buildBundleEmbed renders exactly one bundle per embed', () => {
   assert.ok(embed.description.includes('[Open bundle](https://www.humblebundle.com/games/alpha)'));
 });
 
-test('buildBundleEmbed supports a custom title and skips the thumbnail when missing', () => {
+test('buildBundleEmbed supports a custom title and skips images when missing', () => {
   const embed = hb.buildBundleEmbed(
     {
       title: 'Beta',
@@ -424,8 +428,39 @@ test('buildBundleEmbed supports a custom title and skips the thumbnail when miss
   ).data;
 
   assert.strictEqual(embed.title, '🎁 New games bundle: Beta');
+  assert.strictEqual(embed.image, undefined);
   assert.strictEqual(embed.thumbnail, undefined);
   assert.ok(embed.description.includes('No end date announced'));
+});
+
+test('buildBundleEmbed uses the wide banner as the embed image', () => {
+  const embed = hb.buildBundleEmbed({
+    title: 'Gamma',
+    url: 'https://x',
+    type: 'games',
+    remainingMs: null,
+    endDate: null,
+    image: 'https://hb.imgix.net/banner.jpg',
+    logo: 'https://hb.imgix.net/logo.png',
+  }).data;
+
+  assert.strictEqual(embed.image.url, 'https://hb.imgix.net/banner.jpg');
+  assert.strictEqual(embed.thumbnail, undefined, 'wide logo is not cropped into a thumbnail');
+});
+
+test('buildBundleEmbed falls back to the logo thumbnail when the banner is missing', () => {
+  const embed = hb.buildBundleEmbed({
+    title: 'Delta',
+    url: 'https://x',
+    type: 'games',
+    remainingMs: null,
+    endDate: null,
+    image: null,
+    logo: 'https://hb.imgix.net/logo.png',
+  }).data;
+
+  assert.strictEqual(embed.image, undefined);
+  assert.strictEqual(embed.thumbnail.url, 'https://hb.imgix.net/logo.png');
 });
 
 test('chunkEmbeds packs messages Discord will accept', () => {

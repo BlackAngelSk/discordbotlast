@@ -248,7 +248,8 @@ function buildBundleEmbed(
     embed.setAuthor({ name: `${emoji} ${label}` });
   }
 
-  if (bundle.image) embed.setThumbnail(bundle.image);
+  if (bundle.image) embed.setImage(bundle.image);
+  else if (bundle.logo) embed.setThumbnail(bundle.logo);
 
   return embed;
 }
@@ -610,7 +611,11 @@ function normalizeBundle(page, type) {
     totalItems: Number(page.totalItems) || items.length,
     tiers,
     items,
+    // thumbnailImageUrl is the wide 1200×628 banner; logoImageUrl is the
+    // transparent wordmark. Use the banner as the embed image and the wordmark
+    // as the small thumbnail.
     image: page.thumbnailImageUrl || page.logoImageUrl || null,
+    logo: page.logoImageUrl || null,
   };
 }
 
