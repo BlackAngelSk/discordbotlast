@@ -130,6 +130,53 @@ function stubCommon({ remoteSha, appliedSha, updaterResult }) {
     assert.strictEqual(manager.sanitizeGithubToken('ghp_realLookingToken'), 'ghp_realLookingToken');
   });
 
+  await test('parses the newest sha from the public commit feed', () => {
+    const sha = 'a'.repeat(40);
+    const xml = `<feed><entry><id>tag:github.com,2008:Grit::Commit/${sha}</id><link href="https://github.com/o/r/commit/${sha}"/></entry></feed>`;
+
+    assert.strictEqual(manager.parseCommitFeed(xml), sha);
+    assert.strictEqual(manager.parseCommitFeed('<feed></feed>'), null);
+  });
+
+  await test('uses the commit feed before the rate-limited API', async () => {
+    const feedSha = 'b'.repeat(40);
+    const originalFeed = manager.fetchRemoteShaFromFeed;
+    const originalApi = manager.fetchRemoteShaFromApi;
+    let apiCalled = false;
+
+    manager.fetchRemoteShaFromFeed = async () => feedSha;
+    manager.fetchRemoteShaFromApi = async () => {
+      apiCalled = true;
+      return 'c'.repeat(40);
+    };
+
+    try {
+      assert.strictEqual(await manager.fetchRemoteSha('main'), feedSha);
+      assert.strictEqual(apiCalled, false, 'the API should not be needed');
+    } finally {
+      manager.fetchRemoteShaFromFeed = originalFeed;
+      manager.fetchRemoteShaFromApi = originalApi;
+    }
+  });
+
+  await test('falls back to the GitHub API when the commit feed fails', async () => {
+    const apiSha = 'd'.repeat(40);
+    const originalFeed = manager.fetchRemoteShaFromFeed;
+    const originalApi = manager.fetchRemoteShaFromApi;
+
+    manager.fetchRemoteShaFromFeed = async () => {
+      throw new Error('feed unavailable');
+    };
+    manager.fetchRemoteShaFromApi = async () => apiSha;
+
+    try {
+      assert.strictEqual(await manager.fetchRemoteSha('main'), apiSha);
+    } finally {
+      manager.fetchRemoteShaFromFeed = originalFeed;
+      manager.fetchRemoteShaFromApi = originalApi;
+    }
+  });
+
   await test('a new commit installs the update, records it and restarts', async () => {
     const remoteSha = 'b'.repeat(40);
     const appliedSha = 'a'.repeat(40);

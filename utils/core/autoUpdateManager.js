@@ -44,6 +44,22 @@ function shortSha(sha) {
 }
 
 /**
+ * Extract the newest commit SHA from GitHub's public Atom commit feed.
+ * The feed is not part of the REST API quota, so this is the normal path.
+ *
+ * @param {string} xml
+ * @returns {string | null}
+ */
+function parseCommitFeed(xml) {
+  const text = String(xml || '');
+  const idMatch = text.match(/<id>\s*tag:github\.com,2008:Grit::Commit\/([0-9a-f]{40})\s*<\/id>/i);
+  if (idMatch) return idMatch[1].toLowerCase();
+
+  const linkMatch = text.match(/\/commit\/([0-9a-f]{40})(?:["'<\s])/i);
+  return linkMatch ? linkMatch[1].toLowerCase() : null;
+}
+
+/**
  * Treat the `.env.example` placeholder as "no token" instead of sending it as
  * a Bearer token, which would make every GitHub API call fail with 401.
  *
@@ -302,7 +318,69 @@ class AutoUpdateManager {
     }
   }
 
-  fetchRemoteSha(ref) {
+  async fetchRemoteSha(ref) {
+    // GitHub's public Atom feed is not subject to the 60/hour unauthenticated
+    // API quota. Use it first; fall back to the API (with GITHUB_TOKEN when
+    // present) for private refs, feed outages, or unusual branch names.
+    try {
+      return await this.fetchRemoteShaFromFeed(ref);
+    } catch (feedError) {
+      try {
+        return await this.fetchRemoteShaFromApi(ref);
+      } catch (apiError) {
+        throw new Error(
+          `GitHub commit lookup failed (feed: ${feedError.message}; API: ${apiError.message})`,
+          { cause: apiError }
+        );
+      }
+    }
+  }
+
+  fetchRemoteShaFromFeed(ref) {
+    const refPath = String(ref)
+      .split('/')
+      .map((part) => encodeURIComponent(part))
+      .join('/');
+    const feedUrl = `https://github.com/${REPO}/commits/${refPath}.atom`;
+
+    return new Promise((resolve, reject) => {
+      const req = https.get(
+        feedUrl,
+        {
+          headers: {
+            'User-Agent': 'discordbot-auto-updater',
+            Accept: 'application/atom+xml, application/xml;q=0.9, */*;q=0.8',
+          },
+          timeout: 20000,
+        },
+        (res) => {
+          let body = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk) => {
+            body += chunk;
+          });
+          res.on('end', () => {
+            if (res.statusCode < 200 || res.statusCode >= 300) {
+              return reject(new Error(`GitHub commit feed HTTP ${res.statusCode}`));
+            }
+
+            const sha = parseCommitFeed(body);
+            if (!sha) {
+              return reject(new Error('GitHub commit feed did not include a commit sha'));
+            }
+            resolve(sha);
+          });
+        }
+      );
+
+      req.on('timeout', () => {
+        req.destroy(new Error('GitHub commit feed request timed out'));
+      });
+      req.on('error', reject);
+    });
+  }
+
+  fetchRemoteShaFromApi(ref) {
     const token = sanitizeGithubToken(process.env.GITHUB_TOKEN);
     const options = {
       hostname: 'api.github.com',
@@ -630,4 +708,5 @@ class AutoUpdateManager {
 const autoUpdateManager = new AutoUpdateManager();
 autoUpdateManager.resolvePythonExecutable = resolvePythonExecutable;
 autoUpdateManager.sanitizeGithubToken = sanitizeGithubToken;
+autoUpdateManager.parseCommitFeed = parseCommitFeed;
 module.exports = autoUpdateManager;
