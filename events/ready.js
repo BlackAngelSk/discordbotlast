@@ -152,6 +152,16 @@ module.exports = {
 
     setTimeout(async () => {
       try {
+        const steamWishlistManager = require('../utils/steamWishlistManager');
+        await steamWishlistManager.init(readyClient);
+        console.log('✅ Steam wishlist price polling started');
+      } catch (error) {
+        console.error('Error starting Steam wishlist polling:', error);
+      }
+    }, 21500);
+
+    setTimeout(async () => {
+      try {
         const statChannelsManager = require('../utils/statChannelsManager');
         await statChannelsManager.startUpdater(readyClient);
         console.log('✅ Stat channel updater started');

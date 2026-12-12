@@ -164,26 +164,33 @@ swap.js              Swap songs in queue
 volume.js            Adjust volume
 ```
 
-### Utility (16 files) - `commands/utility/`
+### Utility (24 files) - `commands/utility/`
 
 ```
 achievements.js      Achievement display
 confess.js           Confession system
 config.js            Server configuration
+convert.js           Currency conversion
+crypto.js            Crypto prices, portfolio and alerts
 dashboard.js         Point to /dashboard
 giveaway.js          Giveaway system
 help.js              Help command
+humblebundle.js      Humble Bundle browser
 invites.js           Invite tracking
 invitestats.js       Detailed invite stats
 leave.js             Leave server
 ping.js              Latency check
 prefix.js            Show current prefix
 profile.js           User profile
+qrcode.js            QR code generator
 rank.js              XP rank card
+reminder.js          Reminders
 report.js            Report system
 server.js            Server info
 setup.js             Quick setup wizard
 stats.js             Bot statistics
+watch.js             Steam wishlist price watcher
+weather.js           Weather lookup
 ```
 
 ---
@@ -509,8 +516,8 @@ Standard playing card images (C2-C14, D2-D14, H2-H14, S2-S14)
 
 | Category           | Count     |
 | ------------------ | --------- |
-| Prefix Commands    | 121 files |
-| Slash Commands     | 44 files  |
+| Prefix Commands    | 130 files |
+| Slash Commands     | 100 files |
 | Utils/Managers     | ~80 files |
 | Events             | 17 files  |
 | Games & Mini-games | 50+       |
