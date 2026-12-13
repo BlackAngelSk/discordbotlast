@@ -104,6 +104,119 @@ class UpdaterTests(unittest.TestCase):
             )
             self.assertEqual(updater._read_pid_file(lock), 4321)
 
+    def test_parse_pid_lines_filters_noise(self) -> None:
+        self.assertEqual(updater._parse_pid_lines(" 123 \n\n456\nabc\n123\n"), [123, 456])
+
+    def test_parse_posix_bot_pids_prefers_the_bot_folder(self) -> None:
+        raw = (
+            "  101 /usr/bin/node --no-deprecation index.js\n"
+            "  102 /usr/bin/node /opt/other/index.js\n"
+            "  103 python3 updater.py\n"
+            "  104 /usr/bin/node /srv/bots/discordbotlast/index.js\n"
+        )
+
+        self.assertEqual(
+            updater._parse_posix_bot_pids(raw, Path("/srv/bots/discordbotlast")),
+            [104],
+        )
+        self.assertEqual(updater._parse_posix_bot_pids(raw, None), [101, 102, 104])
+
+    def test_pid_discovery_can_be_disabled(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {"UPDATER_DISCOVER_BOT": "0"}):
+            self.assertFalse(updater._pid_discovery_enabled())
+        with unittest.mock.patch.dict(os.environ, {"UPDATER_DISCOVER_BOT": "1"}):
+            self.assertTrue(updater._pid_discovery_enabled())
+
+    def test_stop_process_discovers_bot_when_lock_is_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bot_dir = Path(td)
+            terminated: list[int] = []
+
+            def fake_terminate(pids, grace_seconds=5):
+                terminated.extend(pids)
+                return list(pids)
+
+            with unittest.mock.patch.object(
+                updater, "_find_bot_pids", return_value=[4242]
+            ), unittest.mock.patch.object(
+                updater, "_terminate_pids", side_effect=fake_terminate
+            ), unittest.mock.patch.object(
+                updater, "_remove_stale_bot_pid_files"
+            ) as cleanup:
+                updater._stop_process(
+                    None,
+                    pid_file=bot_dir / ".discord-bot.lock",
+                    discover=True,
+                    bot_dir=bot_dir,
+                )
+
+            self.assertEqual(terminated, [4242])
+            cleanup.assert_called_once()
+
+    def test_stop_process_falls_back_to_the_pid_file(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bot_dir = Path(td)
+            lock = bot_dir / ".discord-bot.lock"
+            lock.write_text('{"pid": 555}', encoding="utf-8")
+            terminated: list[int] = []
+
+            def fake_terminate(pids, grace_seconds=5):
+                terminated.extend(pids)
+                return list(pids)
+
+            with unittest.mock.patch.object(
+                updater, "_find_bot_pids", return_value=[]
+            ), unittest.mock.patch.object(
+                updater, "_is_pid_alive", side_effect=lambda pid: pid == 555
+            ), unittest.mock.patch.object(
+                updater, "_terminate_pids", side_effect=fake_terminate
+            ), unittest.mock.patch.object(
+                updater, "_remove_stale_bot_pid_files"
+            ):
+                updater._stop_process(
+                    None,
+                    pid_file=lock,
+                    discover=True,
+                    bot_dir=bot_dir,
+                )
+
+            self.assertEqual(terminated, [555])
+
+    def test_stop_then_start_discovers_when_process_management_is_configured(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bot_dir = Path(td)
+            pid_file = bot_dir / ".discord-bot.lock"
+
+            with unittest.mock.patch.object(
+                updater, "_stop_process"
+            ) as stop, unittest.mock.patch.object(updater, "_start_command"):
+                updater._stop_then_start_if_changed(
+                    changed=True,
+                    start_cmd="start.bat --bg",
+                    pid_file=pid_file,
+                )
+
+            kwargs = stop.call_args.kwargs
+            self.assertTrue(kwargs["discover"])
+            self.assertEqual(kwargs["bot_dir"], bot_dir)
+
+    def test_stop_then_start_does_not_discover_for_in_bot_updates(self) -> None:
+        with unittest.mock.patch.object(updater, "_stop_process") as stop:
+            updater._stop_then_start_if_changed(changed=True)
+
+        self.assertFalse(stop.call_args.kwargs["discover"])
+
+    def test_remove_stale_pid_files_only_removes_matching_pids(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bot_dir = Path(td)
+            (bot_dir / "bot.pid").write_text("111", encoding="utf-8")
+            (bot_dir / ".discord-bot.lock").write_text('{"pid": 222}', encoding="utf-8")
+
+            updater._remove_stale_bot_pid_files(bot_dir, [111])
+
+            self.assertFalse((bot_dir / "bot.pid").exists())
+            self.assertTrue((bot_dir / ".discord-bot.lock").exists())
+
     def test_windows_lock_releases_at_the_locked_offset(self) -> None:
         class FakeMsvcrt:
             LK_NBLCK = 1

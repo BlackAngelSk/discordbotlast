@@ -200,16 +200,46 @@ if exist "bot.pid" set /p BOT_PID=<bot.pid
 if not defined BOT_PID if exist ".discord-bot.lock" (
   for /f "delims=" %%P in ('powershell -NoProfile -Command "(Get-Content -Raw '.discord-bot.lock' ^| ConvertFrom-Json).pid" 2^>nul') do set "BOT_PID=%%P"
 )
-if not defined BOT_PID goto :stop_none
-tasklist /FI "PID eq !BOT_PID!" /NH 2>nul | find "!BOT_PID!" >nul
-if errorlevel 1 goto :stop_none
-taskkill /PID !BOT_PID! /T /F >nul 2>nul
-if errorlevel 1 (
-  echo [start] Could not stop PID !BOT_PID! - try running this file as administrator.
+if defined BOT_PID (
+  tasklist /FI "PID eq !BOT_PID!" /NH 2>nul | find "!BOT_PID!" >nul
+  if not errorlevel 1 (
+    taskkill /PID !BOT_PID! /T /F >nul 2>nul
+    if errorlevel 1 (
+      echo [start] Could not stop PID !BOT_PID! - try running this file as administrator.
+      goto :fail
+    )
+    del /q "bot.pid" >nul 2>nul
+    echo [start] Bot stopped ^(PID !BOT_PID!^).
+    exit /b 0
+  )
+  del /q "bot.pid" >nul 2>nul
+)
+call :discover_stop
+if defined STOPPED_PIDS (
+  echo [start] Bot stopped ^(discovered PID!STOPPED_PIDS!^).
+  exit /b 0
+)
+if defined DISCOVERED_PIDS (
+  echo [start] Found bot PID!DISCOVERED_PIDS! but could not stop it - try running this file as administrator.
   goto :fail
 )
-del /q "bot.pid" >nul 2>nul
-echo [start] Bot stopped ^(PID !BOT_PID!^).
+goto :stop_none
+
+:discover_stop
+call :discover_pids
+set "STOPPED_PIDS="
+if not defined DISCOVERED_PIDS exit /b 0
+for %%P in (!DISCOVERED_PIDS!) do (
+  taskkill /PID %%P /T /F >nul 2>nul
+  if not errorlevel 1 set "STOPPED_PIDS=!STOPPED_PIDS! %%P"
+)
+exit /b 0
+
+:discover_pids
+set "DISCOVERED_PIDS="
+if exist "scripts\find-bot-pids.ps1" (
+  for /f "usebackq delims=" %%P in (`powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\find-bot-pids.ps1" -BotDir "%BOT_DIR%" 2^>nul`) do set "DISCOVERED_PIDS=!DISCOVERED_PIDS! %%P"
+)
 exit /b 0
 
 :stop_none
@@ -255,11 +285,23 @@ if not defined BOT_PID if exist ".discord-bot.lock" (
   for /f "delims=" %%P in ('powershell -NoProfile -Command "(Get-Content -Raw '.discord-bot.lock' ^| ConvertFrom-Json).pid" 2^>nul') do set "BOT_PID=%%P"
 )
 if not defined BOT_PID (
-  echo [start] No bot.pid or .discord-bot.lock found - the bot is not running.
+  call :discover_pids
+  if defined DISCOVERED_PIDS (
+    echo [start] Bot is running ^(discovered PID!DISCOVERED_PIDS!^).
+    echo [start] Logs: start.bat --logs   Stop: start.bat --stop
+    exit /b 0
+  )
+  echo [start] No bot.pid, .discord-bot.lock or node process found - the bot is not running.
   goto :status_logs
 )
 tasklist /FI "PID eq !BOT_PID!" /NH 2>nul | find "!BOT_PID!" >nul
 if errorlevel 1 (
+  call :discover_pids
+  if defined DISCOVERED_PIDS (
+    echo [start] Bot is running ^(discovered PID!DISCOVERED_PIDS!^).
+    echo [start] Logs: start.bat --logs   Stop: start.bat --stop
+    exit /b 0
+  )
   echo [start] Bot is NOT running ^(PID !BOT_PID! is gone^).
   goto :status_logs
 )

@@ -12,7 +12,7 @@ const RESTART_MARKER = '.self-restart';
  * so exiting the bot (or killing it) cannot take the helper down with it.
  */
 const RESTART_HELPER_SOURCE = `
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -75,6 +75,74 @@ const isAlive = (value) => {
   } catch (error) {
     return Boolean(error && error.code === 'EPERM');
   }
+};
+
+// Windows keeps a dead PID visible after a crash, and a reused PID can make
+// the old bot look alive forever. Match the actual node.exe command line
+// against this checkout instead of trusting the PID alone.
+const findBotPids = () => {
+  try {
+    if (process.platform === 'win32') {
+      const script = path.join(cwd, 'scripts', 'find-bot-pids.ps1');
+      if (fs.existsSync(script)) {
+        const out = execFileSync(
+          'powershell',
+          ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-BotDir', cwd],
+          { encoding: 'utf8', windowsHide: true, timeout: 15000 }
+        );
+        return String(out)
+          .split(/\\s+/)
+          .map(Number)
+          .filter((value) => Number.isInteger(value) && value > 0);
+      }
+    } else {
+      const out = execFileSync('ps', ['-eo', 'pid=,args='], {
+        encoding: 'utf8',
+        timeout: 5000,
+      });
+      return String(out)
+        .split('\\n')
+        .map((line) => {
+          const match = line.trim().match(/^(\\d+)\\s+(.*)$/);
+          return match ? [Number(match[1]), match[2]] : null;
+        })
+        .filter((entry) => {
+          if (!entry) return false;
+          const executable = entry[1].trim().split(/\\s+/)[0].toLowerCase();
+          const isNode =
+            executable === 'node' ||
+            executable.endsWith('/node') ||
+            executable.endsWith('/nodejs');
+          return (
+            isNode &&
+            (entry[1].includes(cwd) || entry[1].includes('index.js'))
+          );
+        })
+        .map((entry) => entry[0]);
+    }
+  } catch (error) {
+    appendErr('could not discover the bot process: ' + error.message);
+  }
+  return [];
+};
+
+const killLeftoverBots = () => {
+  const pids = findBotPids().filter((value) => value !== process.pid);
+  for (const value of pids) {
+    appendErr('stopping leftover bot process (PID ' + value + ').');
+    try {
+      if (process.platform === 'win32') {
+        execFileSync('taskkill', ['/PID', String(value), '/T', '/F'], {
+          windowsHide: true,
+        });
+      } else {
+        process.kill(value, 'SIGKILL');
+      }
+    } catch (error) {
+      appendErr('could not stop PID ' + value + ': ' + error.message);
+    }
+  }
+  return pids;
 };
 
 const launch = (confirmedDead) => {
@@ -229,16 +297,29 @@ const waitForExit = () => {
     if (Date.now() - startedAt >= MAX_WAIT_MS) {
       const lockPid = readPidFile(path.join(cwd, '.discord-bot.lock'));
       if (!lockPid) {
-        appendErr('old PID ' + pid + ' still reports alive after 30s, but the lock is gone; starting anyway.');
+        const killed = killLeftoverBots();
+        appendErr(
+          'old PID ' +
+            pid +
+            ' still reports alive after 30s, but the lock is gone; stopped ' +
+            killed.length +
+            ' leftover bot process(es); starting anyway.'
+        );
         launch(true);
         return;
       }
       if (lockPid === pid) {
         // Windows can keep a dead PID visible (PID reuse/EPERM). The lock still
-        // names the old bot, so clear that stale lock and recover instead of
-        // leaving the bot down until someone restarts the VM.
-        appendErr('old PID ' + pid + ' still reports alive after 30s; clearing its stale lock and starting anyway.');
+        // names the old bot, so clear that stale lock, stop any process that is
+        // actually running this checkout, and recover instead of leaving the
+        // bot down until someone restarts the VM.
+        appendErr(
+          'old PID ' +
+            pid +
+            ' still reports alive after 30s; clearing its stale lock, stopping leftover bot process(es) and starting anyway.'
+        );
         removeStalePidFile(path.join(cwd, '.discord-bot.lock'), pid);
+        killLeftoverBots();
         launch(true);
         return;
       }

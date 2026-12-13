@@ -28,7 +28,8 @@ set "INTERVAL=60"
 REM Force one bot instance by restarting every cycle (1=yes, 0=no)
 set "RESTART_EACH_CYCLE=0"
 
-REM Stop only the bot process (PID from the JSON lock file), never every node.exe
+REM Stop the bot process: PID from the JSON lock file first, then discover the
+REM node.exe running this checkout when the lock is stale or missing.
 set "PID_FILE=%TARGET_DIR%\.discord-bot.lock"
 
 echo [launcher] Starting updater...

@@ -442,6 +442,7 @@ test_updater.py           Python updater test
 
 ```
 bot-watcher.sh            Process watcher
+find-bot-pids.ps1         Windows bot PID discovery (updater/launchers)
 lvl.js                    Level testing
 test-steam-update-dates.js Steam date validation
 tmp_validate_patched_commands.js Command validation
@@ -451,7 +452,7 @@ tmp_validate_patched_commands.js Command validation
 
 ```
 updater.py                Python update script
-start_updater.bat         Windows launcher (targets the bot root, restarts via pid file)
+start_updater.bat         Windows launcher (discovers the bot PID, then restarts)
 ```
 
 ---

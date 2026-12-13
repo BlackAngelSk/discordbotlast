@@ -468,34 +468,226 @@ def _cert_error_hint() -> str:
     )
 
 
+def _pid_discovery_enabled() -> bool:
+    value = str(os.getenv("UPDATER_DISCOVER_BOT", "1")).strip().lower()
+    return value not in {"0", "false", "no", "off"}
+
+
+def _parse_pid_lines(raw: str) -> list[int]:
+    pids: list[int] = []
+    for line in (raw or "").splitlines():
+        text = line.strip()
+        if not text.isdigit():
+            continue
+        pid = int(text)
+        if pid > 0 and pid not in pids:
+            pids.append(pid)
+    return pids
+
+
+def _parse_posix_bot_pids(raw: str, bot_dir: Optional[Path]) -> list[int]:
+    bot = str(bot_dir).lower() if bot_dir else ""
+    by_dir: list[int] = []
+    by_name: list[int] = []
+
+    for line in (raw or "").splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) != 2 or not parts[0].isdigit():
+            continue
+
+        pid = int(parts[0])
+        command = parts[1]
+        if pid <= 0 or pid == os.getpid():
+            continue
+
+        executable = command.split(None, 1)[0] if command else ""
+        if os.path.basename(executable).lower() not in {"node", "nodejs", "node.exe"}:
+            continue
+
+        lowered = command.lower()
+        if bot and bot in lowered:
+            if pid not in by_dir:
+                by_dir.append(pid)
+        elif "index.js" in lowered and pid not in by_name:
+            by_name.append(pid)
+
+    # Prefer processes launched from this checkout; only fall back to the
+    # generic index.js match when the folder cannot be identified.
+    return by_dir or by_name
+
+
+def _find_bot_pids(bot_dir: Optional[Path] = None) -> list[int]:
+    """Find the Node PIDs actually running this bot checkout.
+
+    The lock file is the fast path, but it can be missing or stale after a
+    crash. In that case match the process command line against the bot folder
+    and its entrypoint instead of guessing from the lock.
+    """
+    if not _pid_discovery_enabled():
+        return []
+
+    directory = Path(bot_dir or Path.cwd()).resolve()
+
+    try:
+        if os.name == "nt":
+            script = Path(__file__).resolve().parent.parent / "scripts" / "find-bot-pids.ps1"
+            if script.exists():
+                command = [
+                    "powershell",
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(script),
+                    "-BotDir",
+                    str(directory),
+                ]
+            else:
+                quoted = str(directory).replace("'", "''")
+                query = (
+                    "$ErrorActionPreference='SilentlyContinue';"
+                    f"$bot='{quoted}';"
+                    "$all=Get-CimInstance Win32_Process -Filter 'Name=\"node.exe\"' | "
+                    "Where-Object { $_.CommandLine };"
+                    "$byDir=$all | Where-Object { "
+                    "$_.CommandLine.IndexOf($bot, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 };"
+                    "if ($byDir) { $byDir | ForEach-Object { $_.ProcessId } } else { "
+                    "$all | Where-Object { $_.CommandLine -match 'index\\.js' } | "
+                    "ForEach-Object { $_.ProcessId } }"
+                )
+                command = [
+                    "powershell",
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    query,
+                ]
+
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            if result.returncode != 0 and not (result.stdout or "").strip():
+                detail = (result.stderr or "process query failed").strip()[:300]
+                _print(f"Could not discover the running bot process: {detail}")
+                return []
+            return _parse_pid_lines(result.stdout)
+
+        result = subprocess.run(
+            ["ps", "-eo", "pid=,args="],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if result.returncode != 0:
+            detail = (result.stderr or "ps failed").strip()[:300]
+            _print(f"Could not discover the running bot process: {detail}")
+            return []
+        return _parse_posix_bot_pids(result.stdout, directory)
+    except Exception as e:
+        _print(f"Could not discover the running bot process: {e}")
+        return []
+
+
+def _terminate_pids(pids: Iterable[int], grace_seconds: int = 5) -> list[int]:
+    terminated: list[int] = []
+
+    for pid in dict.fromkeys(int(value) for value in pids):
+        if pid <= 0 or not _is_pid_alive(pid):
+            continue
+
+        if DRY_RUN:
+            _dry_run_note("stop pid", pid=pid)
+            terminated.append(pid)
+            continue
+
+        if os.name == "nt":
+            result = subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            if result.returncode == 0 or not _is_pid_alive(pid):
+                terminated.append(pid)
+            else:
+                _print(f"Could not stop PID {pid} (taskkill exit {result.returncode}).")
+        else:
+            try:
+                os.kill(pid, 15)
+                terminated.append(pid)
+            except OSError as e:
+                _print(f"Could not stop PID {pid}: {e}")
+
+    if os.name != "nt" and not DRY_RUN and terminated:
+        deadline = time.time() + max(0, grace_seconds)
+        while time.time() < deadline and any(_is_pid_alive(pid) for pid in terminated):
+            time.sleep(0.25)
+        for pid in terminated:
+            if _is_pid_alive(pid):
+                try:
+                    os.kill(pid, 9)
+                except OSError:
+                    pass
+
+    return terminated
+
+
+def _remove_stale_bot_pid_files(bot_dir: Optional[Path], stopped_pids: Iterable[int]) -> None:
+    stopped = {int(pid) for pid in stopped_pids}
+    if not stopped:
+        return
+
+    directory = Path(bot_dir or Path.cwd()).resolve()
+    for name in ("bot.pid", ".discord-bot.lock"):
+        path = directory / name
+        if _read_pid_file(path) in stopped:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+
 def _stop_process(
     stop_process: Optional[str],
     pid_file: Optional[Path] = None,
     exact_match: bool = False,
     grace_seconds: int = 5,
+    discover: bool = False,
+    bot_dir: Optional[Path] = None,
 ) -> None:
-    stopped = False
+    stopped_pids: list[int] = []
+
+    if discover:
+        directory = Path(bot_dir or (pid_file.parent if pid_file else Path.cwd())).resolve()
+        discovered = _find_bot_pids(directory)
+        if discovered:
+            _print(
+                "Discovered running bot process(es): "
+                + ", ".join(str(pid) for pid in discovered)
+                + f" (folder: {directory})"
+            )
+            stopped_pids.extend(_terminate_pids(discovered, grace_seconds))
+            if stopped_pids and not DRY_RUN:
+                _remove_stale_bot_pid_files(directory, stopped_pids)
+        else:
+            _print("No running bot process found by process discovery.")
 
     if pid_file:
         pid = _read_pid_file(pid_file)
-        if pid is not None:
-            _print(f"Stopping PID from file: {pid}")
-            if DRY_RUN:
-                _dry_run_note("stop pid", pid=pid)
+        if pid is not None and pid not in stopped_pids:
+            if _is_pid_alive(pid):
+                _print(f"Stopping PID from file: {pid}")
+                stopped_pids.extend(_terminate_pids([pid], grace_seconds))
             else:
-                try:
-                    os.kill(pid, 15)
-                except OSError:
-                    pass
-                deadline = time.time() + max(0, grace_seconds)
-                while time.time() < deadline and _is_pid_alive(pid):
-                    time.sleep(0.5)
-                if _is_pid_alive(pid):
-                    try:
-                        os.kill(pid, 9)
-                    except OSError:
-                        pass
-                stopped = True
+                _print(f"PID {pid} from {pid_file} is not running.")
+                if not DRY_RUN:
+                    _remove_stale_bot_pid_files(Path(bot_dir or pid_file.parent), [pid])
 
     if not stop_process:
         return
@@ -510,8 +702,6 @@ def _stop_process(
     else:
         cmd = ["pkill", "-x" if exact_match else "-f", stop_process]
     subprocess.run(cmd, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if not stopped:
-        time.sleep(0.5)
 
 
 def _start_command(start_cmd: Optional[str]) -> Optional[subprocess.Popen[Any]]:
@@ -610,11 +800,21 @@ def _stop_then_start_if_changed(
     if not changed:
         return
 
+    manages_process = bool(pid_file or stop_process or start_bat)
+    if pid_file:
+        bot_dir = pid_file.parent
+    elif start_bat:
+        bot_dir = Path(start_bat.strip().strip('"').strip("'")).parent
+    else:
+        bot_dir = Path.cwd()
+
     _stop_process(
         stop_process=stop_process,
         pid_file=pid_file,
         exact_match=exact_match,
         grace_seconds=grace_seconds,
+        discover=manages_process,
+        bot_dir=bot_dir,
     )
 
     proc: Optional[subprocess.Popen[Any]] = None
@@ -643,6 +843,8 @@ def _stop_then_start_if_changed(
                 pid_file=pid_file,
                 exact_match=exact_match,
                 grace_seconds=grace_seconds,
+                discover=manages_process,
+                bot_dir=bot_dir,
             )
             if start_bat:
                 _start_bat_file(start_bat)

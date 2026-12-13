@@ -92,6 +92,30 @@ test('self-restart helper clears stale locks and reports its result', () => {
   }
 });
 
+test('the updater and launchers discover a running bot without a PID file', () => {
+  const ps1 = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'find-bot-pids.ps1'), 'utf8');
+  assert.ok(ps1.includes('Get-CimInstance Win32_Process'), 'PS helper has no process query');
+  assert.ok(ps1.includes('index\\.js'), 'PS helper has no entrypoint fallback');
+  assert.ok(ps1.includes('ProcessId'), 'PS helper does not print PIDs');
+
+  assert.ok(startBat.includes('find-bot-pids.ps1'), 'start.bat does not use process discovery');
+  assert.ok(startBat.includes(':discover_stop'), 'start.bat has no discovery stop path');
+  assert.ok(startBat.includes('taskkill /PID %%P'), 'start.bat does not taskkill discovered PIDs');
+
+  const { RESTART_HELPER_SOURCE } = require('../utils/core/selfRestart');
+  assert.ok(RESTART_HELPER_SOURCE.includes('findBotPids'), 'helper has no process discovery');
+  assert.ok(RESTART_HELPER_SOURCE.includes('killLeftoverBots'), 'helper does not kill leftovers');
+  assert.ok(RESTART_HELPER_SOURCE.includes('taskkill'), 'helper does not taskkill on Windows');
+
+  const updaterPy = fs.readFileSync(
+    path.join(__dirname, '..', 'self updater', 'updater.py'),
+    'utf8'
+  );
+  assert.ok(updaterPy.includes('_find_bot_pids'), 'updater has no process discovery');
+  assert.ok(updaterPy.includes('UPDATER_DISCOVER_BOT'), 'updater has no discovery opt-out');
+  assert.ok(updaterPy.includes('taskkill'), 'updater does not taskkill on Windows');
+});
+
 test('start.sh mirrors the check-env guard and index.js preflight', () => {
   assert.ok(startSh.includes('if [ -f scripts/check-env.js ]'), 'missing check-env is not guarded');
   assert.ok(startSh.includes('if [ ! -f index.js ]'), 'index.js is not preflighted');

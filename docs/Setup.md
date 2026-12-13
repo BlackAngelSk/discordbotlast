@@ -159,7 +159,10 @@ After a self-update, the bot restarts through `start.bat --bg` (PowerShell
 close without killing the bot; keep it open if you want to see the restart
 result. Use `start.bat --status` to check the background PID, `start.bat --logs`
 to follow the log, and `start.bat --stop` to stop a stuck instance before
-starting again.
+starting again. If `bot.pid` and `.discord-bot.lock` are stale or missing,
+`start.bat --stop`, the standalone updater and the self-restart helper find the
+`node.exe` running this checkout by its command line and stop it (opt out with
+`UPDATER_DISCOVER_BOT=0`).
 
 ## GitHub Builds
 
