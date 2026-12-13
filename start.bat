@@ -145,6 +145,8 @@ if exist ".self-restart" (
   echo [start] The bot did not come back after the update. Last lines of bot.err.log:
   powershell -NoProfile -Command "Get-Content -Path 'bot.err.log' -Tail 15" 2>nul
   echo [start] Trying a background start...
+  set "BOT_FORCE_RESTART=1"
+  set "BOT_NO_PAUSE=1"
   call :do_bg
   if errorlevel 1 goto :fail
   echo [start] Bot started in the background after the update.
@@ -159,15 +161,40 @@ REM ------------------------------------------------------------
 REM  --bg: detached start, pid -> bot.pid
 REM ------------------------------------------------------------
 :do_bg
+if not defined BG_RETRY set "BG_RETRY=0"
 set "BOT_PID="
 if exist "bot.pid" set /p BOT_PID=<bot.pid
 if defined BOT_PID (
   tasklist /FI "PID eq !BOT_PID!" /NH 2>nul | find "!BOT_PID!" >nul
   if not errorlevel 1 (
-    echo [start] Bot already running ^(PID !BOT_PID!^).
-    exit /b 0
+    if defined BOT_FORCE_RESTART (
+      echo [start] Stopping running bot ^(PID !BOT_PID!^) for an unattended restart...
+      taskkill /PID !BOT_PID! /T /F >nul 2>nul
+      timeout /t 1 /nobreak >nul 2>nul
+    ) else (
+      echo [start] Bot already running ^(PID !BOT_PID!^).
+      exit /b 0
+    )
   )
   del /q "bot.pid" >nul 2>nul
+)
+if defined BOT_FORCE_RESTART (
+  call :discover_stop
+  if defined STOPPED_PIDS echo [start] Stopped discovered bot PID!STOPPED_PIDS! for an unattended restart.
+  if defined DISCOVERED_PIDS if not "!STOPPED_PIDS!"=="!DISCOVERED_PIDS!" (
+    echo [start] Could not stop the running bot - try running this file as administrator.
+    goto :fail
+  )
+) else (
+  call :discover_pids
+  if defined DISCOVERED_PIDS (
+    echo [start] Found a running bot without a valid bot.pid - stopping it and starting a fresh instance...
+    call :discover_stop
+    if not "!STOPPED_PIDS!"=="!DISCOVERED_PIDS!" (
+      echo [start] Could not stop the running bot - try running this file as administrator.
+      goto :fail
+    )
+  )
 )
 
 echo [start] Starting bot in the background...
@@ -185,6 +212,17 @@ if errorlevel 1 (
   echo [start] The bot exited right after starting. Last lines of bot.err.log:
   powershell -NoProfile -Command "Get-Content -Path 'bot.err.log' -Tail 15" 2>nul
   del /q "bot.pid" >nul 2>nul
+  findstr /i /c:"Another bot instance is already running" "bot.err.log" >nul 2>nul
+  if not errorlevel 1 (
+    if "!BG_RETRY!"=="0" (
+      echo [start] Another instance is still running - stopping it and retrying once...
+      set "BG_RETRY=1"
+      call :discover_stop
+      del /q "bot.pid" >nul 2>nul
+      del /q ".discord-bot.lock" >nul 2>nul
+      goto :do_bg
+    )
+  )
   goto :fail
 )
 echo [start] Bot started in the background - PID !BOT_PID!
@@ -232,6 +270,10 @@ if not defined DISCOVERED_PIDS exit /b 0
 for %%P in (!DISCOVERED_PIDS!) do (
   taskkill /PID %%P /T /F >nul 2>nul
   if not errorlevel 1 set "STOPPED_PIDS=!STOPPED_PIDS! %%P"
+)
+if "!STOPPED_PIDS!"=="!DISCOVERED_PIDS!" (
+  del /q "bot.pid" >nul 2>nul
+  del /q ".discord-bot.lock" >nul 2>nul
 )
 exit /b 0
 

@@ -704,7 +704,23 @@ def _stop_process(
     subprocess.run(cmd, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def _start_command(start_cmd: Optional[str]) -> Optional[subprocess.Popen[Any]]:
+def _start_env(force_restart: bool = False) -> dict[str, str]:
+    """Environment for a bot started by the updater.
+
+    BOT_NO_PAUSE keeps a failed launcher from blocking on "Press any key";
+    BOT_FORCE_RESTART tells start.bat to stop a discovered old bot instead of
+    refusing to start a second instance.
+    """
+    env = dict(os.environ)
+    env["BOT_NO_PAUSE"] = "1"
+    if force_restart:
+        env["BOT_FORCE_RESTART"] = "1"
+    return env
+
+
+def _start_command(
+    start_cmd: Optional[str], force_restart: bool = False
+) -> Optional[subprocess.Popen[Any]]:
     if not start_cmd:
         return None
 
@@ -715,9 +731,18 @@ def _start_command(start_cmd: Optional[str]) -> Optional[subprocess.Popen[Any]]:
 
     try:
         if os.name == "nt":
-            return subprocess.Popen(["cmd", "/c", start_cmd], shell=False)
+            return subprocess.Popen(
+                ["cmd", "/c", start_cmd],
+                shell=False,
+                env=_start_env(force_restart),
+            )
         else:
-            return subprocess.Popen(start_cmd, shell=True, start_new_session=True)
+            return subprocess.Popen(
+                start_cmd,
+                shell=True,
+                start_new_session=True,
+                env=_start_env(force_restart),
+            )
     except Exception as e:
         raise UpdaterError(f"Failed to start command: {e}") from e
 
@@ -732,7 +757,9 @@ def _normalize_start_cmd_arg(start_cmd: Any) -> Optional[str]:
     return value or None
 
 
-def _start_bat_file(start_bat: Optional[str]) -> Optional[subprocess.Popen[Any]]:
+def _start_bat_file(
+    start_bat: Optional[str], force_restart: bool = False
+) -> Optional[subprocess.Popen[Any]]:
     if not start_bat:
         return None
 
@@ -776,6 +803,7 @@ def _start_bat_file(start_bat: Optional[str]) -> Optional[subprocess.Popen[Any]]
                 ["cmd", "/c", "call", str(bat_file)],
                 cwd=str(bat_file.parent),
                 shell=False,
+                env=_start_env(force_restart),
             )
         except Exception as e:
             raise UpdaterError(f"Failed to start .bat: {e}") from e
@@ -819,9 +847,9 @@ def _stop_then_start_if_changed(
 
     proc: Optional[subprocess.Popen[Any]] = None
     if start_bat:
-        proc = _start_bat_file(start_bat)
+        proc = _start_bat_file(start_bat, force_restart=True)
     else:
-        proc = _start_command(start_cmd)
+        proc = _start_command(start_cmd, force_restart=True)
 
     should_verify = verify_startup_seconds > 0 and (
         start_bat is not None or start_cmd is not None or pid_file is not None or health_cmd is not None
@@ -847,9 +875,9 @@ def _stop_then_start_if_changed(
                 bot_dir=bot_dir,
             )
             if start_bat:
-                _start_bat_file(start_bat)
+                _start_bat_file(start_bat, force_restart=True)
             else:
-                _start_command(start_cmd)
+                _start_command(start_cmd, force_restart=True)
         raise UpdaterError("Startup verification failed")
 
 

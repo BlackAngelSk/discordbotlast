@@ -101,11 +101,24 @@ test('the updater and launchers discover a running bot without a PID file', () =
   assert.ok(startBat.includes('find-bot-pids.ps1'), 'start.bat does not use process discovery');
   assert.ok(startBat.includes(':discover_stop'), 'start.bat has no discovery stop path');
   assert.ok(startBat.includes('taskkill /PID %%P'), 'start.bat does not taskkill discovered PIDs');
+  assert.ok(
+    startBat.includes('BOT_FORCE_RESTART'),
+    'start.bat has no unattended force-restart flag'
+  );
+  assert.ok(
+    startBat.includes('Another bot instance is already running'),
+    'start.bat does not retry after a duplicate-instance exit'
+  );
+  assert.ok(startBat.includes('BG_RETRY'), 'start.bat has no retry guard');
 
   const { RESTART_HELPER_SOURCE } = require('../utils/core/selfRestart');
   assert.ok(RESTART_HELPER_SOURCE.includes('findBotPids'), 'helper has no process discovery');
   assert.ok(RESTART_HELPER_SOURCE.includes('killLeftoverBots'), 'helper does not kill leftovers');
   assert.ok(RESTART_HELPER_SOURCE.includes('taskkill'), 'helper does not taskkill on Windows');
+  assert.ok(
+    RESTART_HELPER_SOURCE.includes('BOT_FORCE_RESTART'),
+    'helper does not force the launcher to replace the old bot'
+  );
 
   const updaterPy = fs.readFileSync(
     path.join(__dirname, '..', 'self updater', 'updater.py'),
@@ -114,6 +127,11 @@ test('the updater and launchers discover a running bot without a PID file', () =
   assert.ok(updaterPy.includes('_find_bot_pids'), 'updater has no process discovery');
   assert.ok(updaterPy.includes('UPDATER_DISCOVER_BOT'), 'updater has no discovery opt-out');
   assert.ok(updaterPy.includes('taskkill'), 'updater does not taskkill on Windows');
+  assert.ok(updaterPy.includes('_start_env'), 'updater has no unattended start environment');
+  assert.ok(
+    updaterPy.includes('BOT_FORCE_RESTART'),
+    'updater does not force the launcher to replace the old bot'
+  );
 });
 
 test('start.sh mirrors the check-env guard and index.js preflight', () => {

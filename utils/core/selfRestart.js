@@ -187,7 +187,11 @@ const launch = (confirmedDead) => {
           detached: true,
           stdio: 'ignore',
           windowsHide: true,
-          env: { ...process.env, BOT_NO_PAUSE: '1' },
+          env: {
+            ...process.env,
+            BOT_NO_PAUSE: '1',
+            BOT_FORCE_RESTART: '1',
+          },
         });
       } catch (error) {
         appendErr('could not run start.bat --bg: ' + error.message);

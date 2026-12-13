@@ -162,7 +162,11 @@ to follow the log, and `start.bat --stop` to stop a stuck instance before
 starting again. If `bot.pid` and `.discord-bot.lock` are stale or missing,
 `start.bat --stop`, the standalone updater and the self-restart helper find the
 `node.exe` running this checkout by its command line and stop it (opt out with
-`UPDATER_DISCOVER_BOT=0`).
+`UPDATER_DISCOVER_BOT=0`). Updater-started launches also set `BOT_NO_PAUSE=1`
+and `BOT_FORCE_RESTART=1`, so the launcher never waits for a keypress and stops
+a discovered old bot instead of refusing; if a duplicate-instance error still
+slips through, `start.bat --bg` stops the discovered process, clears the lock
+and retries once.
 
 ## GitHub Builds
 

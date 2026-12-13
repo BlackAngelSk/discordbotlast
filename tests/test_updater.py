@@ -127,6 +127,24 @@ class UpdaterTests(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {"UPDATER_DISCOVER_BOT": "1"}):
             self.assertTrue(updater._pid_discovery_enabled())
 
+    def test_start_env_sets_unattended_flags(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {}, clear=True):
+            normal = updater._start_env(False)
+            forced = updater._start_env(True)
+
+        self.assertEqual(normal["BOT_NO_PAUSE"], "1")
+        self.assertNotIn("BOT_FORCE_RESTART", normal)
+        self.assertEqual(forced["BOT_NO_PAUSE"], "1")
+        self.assertEqual(forced["BOT_FORCE_RESTART"], "1")
+
+    def test_start_command_passes_the_unattended_environment(self) -> None:
+        with unittest.mock.patch.object(updater.subprocess, "Popen") as popen:
+            updater._start_command("start.bat --bg", force_restart=True)
+
+        env = popen.call_args.kwargs["env"]
+        self.assertEqual(env["BOT_NO_PAUSE"], "1")
+        self.assertEqual(env["BOT_FORCE_RESTART"], "1")
+
     def test_stop_process_discovers_bot_when_lock_is_missing(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             bot_dir = Path(td)
