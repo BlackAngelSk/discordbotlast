@@ -364,15 +364,17 @@ function isSupervisedProcess(env = process.env) {
  * Restart after a successful self-update.
  *
  * Under PM2/systemd/Docker we exit and let the supervisor restart the bot.
- * Everywhere else a detached helper waits for this PID to exit and then starts
- * the same Node command again (logging to bot.log / bot.err.log and refreshing
- * bot.pid for the launchers' --stop path).
+ * A foreground `start.bat` (BOT_FOREGROUND=1) writes `.self-restart` and exits;
+ * the launcher runs the bot again in the same visible console. Everywhere else
+ * a detached helper waits for this PID to exit and then starts the same Node
+ * command again (logging to bot.log / bot.err.log and refreshing bot.pid for
+ * the launchers' --stop path).
  *
- * A foreground start.bat gets a `.self-restart` marker so it can wait for the
- * new PID instead of pausing at "Press any key" while the bot is restarting.
+ * A foreground start.bat gets a `.self-restart` marker so it can restart in
+ * place instead of pausing at "Press any key" while the bot is restarting.
  *
  * @param {{ rootDir: string, delayMs?: number, logger?: { log: Function } }} options
- * @returns {'supervised' | 'scheduled' | 'failed'}
+ * @returns {'supervised' | 'foreground' | 'scheduled' | 'failed'}
  */
 function scheduleSelfRestart({ rootDir, delayMs = 2000, logger = console }) {
   if (isSupervisedProcess()) {
@@ -381,7 +383,9 @@ function scheduleSelfRestart({ rootDir, delayMs = 2000, logger = console }) {
     return 'supervised';
   }
 
-  if (process.stdout.isTTY) {
+  const foreground = process.env.BOT_FOREGROUND === '1';
+
+  if (foreground || process.stdout.isTTY) {
     try {
       fs.writeFileSync(
         path.join(rootDir, RESTART_MARKER),
@@ -390,6 +394,14 @@ function scheduleSelfRestart({ rootDir, delayMs = 2000, logger = console }) {
     } catch {
       // The restart still works; start.bat just falls back to its pause path.
     }
+  }
+
+  if (foreground) {
+    logger.log(
+      'Self-restart: foreground launcher detected; exiting so start.bat can restart the bot in this window.'
+    );
+    setTimeout(() => process.exit(0), delayMs);
+    return 'foreground';
   }
 
   let helper;

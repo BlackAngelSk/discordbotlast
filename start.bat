@@ -109,49 +109,21 @@ if "%ACTION%"=="pm2" goto :do_pm2
 if "%ACTION%"=="bg" goto :do_bg
 
 :do_foreground
+set "BOT_FOREGROUND=1"
+:foreground_run
 echo [start] Starting bot in the foreground ^(Ctrl-C to stop^)...
 "%NODE_BIN%" --no-deprecation index.js
 set "EXIT_CODE=!errorlevel!"
 if exist ".self-restart" (
   del /q ".self-restart" >nul 2>nul
-  echo [start] Update installed - waiting for the bot to restart...
-  set "RESTARTED="
-  set "NEW_PID="
-  for /l %%I in (1,1,30) do (
-    if not defined RESTARTED (
-      if exist "bot.pid" (
-        set /p NEW_PID=<bot.pid
-        if defined NEW_PID (
-          tasklist /FI "PID eq !NEW_PID!" /NH 2>nul | find "!NEW_PID!" >nul
-          if not errorlevel 1 (
-            timeout /t 4 /nobreak >nul 2>nul
-            tasklist /FI "PID eq !NEW_PID!" /NH 2>nul | find "!NEW_PID!" >nul
-            if not errorlevel 1 (
-              echo [start] Bot restarted ^(PID !NEW_PID!^).
-              set "RESTARTED=1"
-            )
-          )
-        )
-      )
-      if not defined RESTARTED timeout /t 1 /nobreak >nul 2>nul
-    )
+  if "!EXIT_CODE!"=="0" (
+    del /q ".discord-bot.lock" >nul 2>nul
+    del /q "bot.pid" >nul 2>nul
+    echo [start] Update installed - restarting the bot in this window...
+    timeout /t 2 /nobreak >nul 2>nul
+    goto :foreground_run
   )
-  if defined RESTARTED (
-    echo [start] Bot is running in the background - this window can be closed.
-    echo [start] Logs: start.bat --logs   Status: start.bat --status   Stop: start.bat --stop
-    timeout /t 10 /nobreak >nul 2>nul
-    exit /b 0
-  )
-  echo [start] The bot did not come back after the update. Last lines of bot.err.log:
-  powershell -NoProfile -Command "Get-Content -Path 'bot.err.log' -Tail 15" 2>nul
-  echo [start] Trying a background start...
-  set "BOT_FORCE_RESTART=1"
-  set "BOT_NO_PAUSE=1"
-  call :do_bg
-  if errorlevel 1 goto :fail
-  echo [start] Bot started in the background after the update.
-  timeout /t 10 /nobreak >nul 2>nul
-  exit /b 0
+  echo [start] Update restart failed with exit code !EXIT_CODE!.
 )
 if not "!EXIT_CODE!"=="0" echo [start] Bot exited with code !EXIT_CODE!.
 call :maybe_pause
@@ -297,7 +269,7 @@ call :do_stop
 if errorlevel 1 exit /b 1
 call :resolve_node
 if errorlevel 1 goto :no_node
-goto :do_bg
+goto :do_foreground
 
 REM ------------------------------------------------------------
 REM  --version
@@ -414,9 +386,9 @@ echo.
 echo    start.bat            Start in the foreground ^(Ctrl-C to stop^)
 echo    start.bat --bg       Start in the background ^(bot.log, bot.pid^)
 echo    start.bat --stop     Stop the bot
-echo    start.bat --restart  Restart in the background
-echo    start.bat --logs     Follow the background log
-echo    start.bat --status   Check whether the background bot is running
+echo    start.bat --restart  Restart in the foreground ^(same window^)
+echo    start.bat --logs     Follow the background log ^(--bg only^)
+echo    start.bat --status   Check whether the bot is running
 echo    start.bat --version  Show the build stamp used in the window title
 echo    start.bat --pm2      Start under pm2 ^(name: discord-bot^)
 echo    start.bat --help     Show this help

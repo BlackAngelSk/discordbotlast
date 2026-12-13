@@ -96,7 +96,7 @@ PYTHON_EXE=
 GITHUB_TOKEN=
 ```
 
-Auto-update is on by default. When enabled, the bot periodically checks GitHub for new commits and applies updates with `self updater/updater.py`, then exits. The commit SHA comes from GitHub's public Atom commit feed first, so the unauthenticated REST API limit does not stop updates; `GITHUB_TOKEN` is only a fallback for private repos or a feed outage. PM2/systemd/Docker restart it there; plain `start.bat`/`start.sh` gets a detached restart helper that waits for the old process to exit and starts the bot again. On Windows the helper launches `start.bat --bg` through PowerShell `Start-Process`, retries once if the new process exits or never writes `bot.pid`, and logs every attempt to `bot.log`/`bot.err.log`. If the helper still cannot start it, the foreground `start.bat` falls back to its own `:do_bg` path instead of leaving the bot down. No keypress or manual restart is needed. The foreground window prints the status and closes after 10 seconds; closing it earlier does not kill the background bot. Check it with `start.bat --status`.
+Auto-update is on by default. When enabled, the bot periodically checks GitHub for new commits and applies updates with `self updater/updater.py`, then exits. The commit SHA comes from GitHub's public Atom commit feed first, so the unauthenticated REST API limit does not stop updates; `GITHUB_TOKEN` is only a fallback for private repos or a feed outage. PM2/systemd/Docker restart it there. A foreground `start.bat` sets `BOT_FOREGROUND=1`, writes `.self-restart`, and the launcher starts the new code again in the same visible console. `start.bat --bg` uses the detached helper instead: on Windows it launches `start.bat --bg` through PowerShell `Start-Process`, retries once if the new process exits or never writes `bot.pid`, and logs every attempt to `bot.log`/`bot.err.log`. No keypress or manual restart is needed. Check it with `start.bat --status`.
 
 Before installing, the updater snapshots the program files for rollback. The snapshot
 skips `data/`, `node_modules/`, `logs/`, `.git/`, `*.log`, `*.lock` and `*.pid` so a
@@ -154,19 +154,19 @@ start.bat
 
 The Windows console title is `discordbotforlat`, with the build stamp appended. A GitHub Actions artifact ships `build-info.txt` (`<version>+<short sha>`); a source ZIP or git checkout has no artifact file, so `start.bat` falls back to the short git SHA, then the `package.json` version (`v2.0.2`), then `dev`. `start.bat --version` prints the stamp. After an auto-update the bot writes `build-info.txt` with the installed commit, so the next restart shows the real build.
 
-After a self-update, the bot restarts through `start.bat --bg` (PowerShell
-`Start-Process`), so the new process is not tied to the console. The window can
-close without killing the bot; keep it open if you want to see the restart
-result. Use `start.bat --status` to check the background PID, `start.bat --logs`
-to follow the log, and `start.bat --stop` to stop a stuck instance before
-starting again. If `bot.pid` and `.discord-bot.lock` are stale or missing,
-`start.bat --stop`, the standalone updater and the self-restart helper find the
-`node.exe` running this checkout by its command line and stop it (opt out with
-`UPDATER_DISCOVER_BOT=0`). Updater-started launches also set `BOT_NO_PAUSE=1`
-and `BOT_FORCE_RESTART=1`, so the launcher never waits for a keypress and stops
-a discovered old bot instead of refusing; if a duplicate-instance error still
-slips through, `start.bat --bg` stops the discovered process, clears the lock
-and retries once.
+After a self-update, a foreground `start.bat` restarts the bot in the same
+window, so the console output stays visible. A background `start.bat --bg` uses
+the detached helper instead, so its window can close without killing the bot.
+Use `start.bat --status` to check the running PID, `start.bat --logs` to follow
+the background log (`--bg` only), and `start.bat --stop` to stop a stuck
+instance before starting again. If `bot.pid` and `.discord-bot.lock` are stale
+or missing, `start.bat --stop`, the standalone updater and the self-restart
+helper find the `node.exe` running this checkout by its command line and stop it
+(opt out with `UPDATER_DISCOVER_BOT=0`). Updater-started launches also set
+`BOT_NO_PAUSE=1` and `BOT_FORCE_RESTART=1`, so the launcher never waits for a
+keypress and stops a discovered old bot instead of refusing; if a
+duplicate-instance error still slips through, `start.bat --bg` stops the
+discovered process, clears the lock and retries once.
 
 ## GitHub Builds
 

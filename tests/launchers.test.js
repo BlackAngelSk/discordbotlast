@@ -6,7 +6,9 @@
 
 const assert = require('assert');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 
 let passed = 0;
 let failed = 0;
@@ -43,20 +45,66 @@ test('start.bat refuses to run an incomplete checkout with a clear message', () 
   assert.ok(startBat.includes('\r\n'), 'batch file lost its CRLF line endings');
 });
 
-test('start.bat waits for the self-restart instead of pausing', () => {
+test('start.bat restarts in the same foreground console after an update', () => {
+  assert.ok(startBat.includes('set "BOT_FOREGROUND=1"'), 'foreground flag is not set');
+  assert.ok(startBat.includes(':foreground_run'), 'no foreground restart loop');
   assert.ok(startBat.includes('if exist ".self-restart"'), 'self-restart marker is not checked');
-  assert.ok(startBat.includes('waiting for the bot to restart'), 'no restart wait message');
-  assert.ok(startBat.includes('Bot restarted'), 'no restart confirmation');
-  assert.ok(startBat.includes('did not come back after the update'), 'no restart failure message');
-  assert.ok(startBat.includes('--status'), 'no status action');
+  assert.ok(startBat.includes('restarting the bot in this window'), 'no in-place restart message');
+  assert.ok(startBat.includes('Update restart failed'), 'no restart failure message');
+  assert.ok(startBat.includes('goto :foreground_run'), 'does not restart in the same window');
+  assert.ok(startBat.includes('goto :do_foreground'), '--restart does not use the foreground path');
   assert.ok(startBat.includes('BOT_NO_PAUSE'), 'non-interactive pause guard missing');
-  assert.ok(
-    startBat.includes('Bot is running in the background'),
-    'successful restart still closes the window without explaining it'
+  assert.ok(startBat.includes('--status'), 'no status action');
+});
+
+test('the self-restart helper stays in the console in foreground mode', () => {
+  const source = fs.readFileSync(
+    path.join(__dirname, '..', 'utils', 'core', 'selfRestart.js'),
+    'utf8'
   );
-  assert.ok(startBat.includes('timeout /t 10'), 'successful restart still waits for a keypress');
-  assert.ok(startBat.includes('Trying a background start'), 'no fallback when the helper fails');
-  assert.ok(startBat.includes('call :do_bg'), 'fallback does not use the background launcher');
+  assert.ok(source.includes("process.env.BOT_FOREGROUND === '1'"), 'foreground env is not read');
+  assert.ok(source.includes("return 'foreground'"), 'no foreground restart mode');
+  assert.ok(source.includes('restart the bot in this window'), 'no foreground restart log message');
+});
+
+test('foreground self-restart writes the marker and exits for the launcher', () => {
+  if (fs.existsSync('/.dockerenv')) return;
+
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-fg-restart-'));
+  const selfRestartPath = path.join(__dirname, '..', 'utils', 'core', 'selfRestart.js');
+  const script = `
+    const { scheduleSelfRestart } = require(${JSON.stringify(selfRestartPath)});
+    const result = scheduleSelfRestart({
+      rootDir: ${JSON.stringify(temp)},
+      delayMs: 50,
+      logger: { log() {} },
+    });
+    process.stdout.write(result);
+  `;
+
+  const child = spawnSync(process.execPath, ['-e', script], {
+    env: {
+      ...process.env,
+      BOT_FOREGROUND: '1',
+      PM2_HOME: '',
+      pm_id: '',
+      INVOCATION_ID: '',
+      KUBERNETES_SERVICE_HOST: '',
+      DOCKER_CONTAINER: '',
+    },
+    encoding: 'utf8',
+  });
+
+  try {
+    assert.strictEqual(child.status, 0, child.stderr);
+    assert.strictEqual(child.stdout.trim(), 'foreground');
+    assert.ok(
+      fs.existsSync(path.join(temp, '.self-restart')),
+      'foreground restart did not write the marker'
+    );
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });
 
 test('start.bat shows a build stamp even without the artifact file', () => {

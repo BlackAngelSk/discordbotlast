@@ -12,9 +12,9 @@ cd /d "%BOT_DIR%"
 
 REM Detect the bot launcher in the bot root (never inside self updater\).
 set "START_CMD="
-if exist "%BOT_DIR%\start_bot.bat" set "START_CMD=start_bot.bat --bg"
-if not defined START_CMD if exist "%BOT_DIR%\start.bat" set "START_CMD=start.bat --bg"
-if not defined START_CMD if exist "%BOT_DIR%\bot.bat" set "START_CMD=bot.bat --bg"
+if exist "%BOT_DIR%\start_bot.bat" set "START_CMD=start_bot.bat"
+if not defined START_CMD if exist "%BOT_DIR%\start.bat" set "START_CMD=start.bat"
+if not defined START_CMD if exist "%BOT_DIR%\bot.bat" set "START_CMD=bot.bat"
 
 set "TARGET_DIR=%BOT_DIR%"
 if "%TARGET_DIR:~-1%"=="\" set "TARGET_DIR=%TARGET_DIR:~0,-1%"
