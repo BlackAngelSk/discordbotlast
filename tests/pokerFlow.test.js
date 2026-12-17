@@ -252,6 +252,11 @@ async function runFlow() {
 
         // Turn collector: act for whoever is on the clock.
         state.turnCollectors++;
+
+        if (!state.statusChecked) {
+          state.statusChecked = true;
+          await cmd.execute(hostMessage, ['status']);
+        }
         const player = table.getCurrentPlayer();
         if (!player) return;
         const member = [host, p2, p3].find((m) => m.id === player.userId);
@@ -380,6 +385,19 @@ async function runFlow() {
       if (ids.some((id) => id.startsWith('poker_tbl_act_'))) state.actionPayloads.push(edit);
     }
   }
+
+  // !poker status mid-hand must render a table picture, not throw.
+  const statusReply = channel.sent.find(
+    (message) =>
+      message !== lobbyMessage &&
+      message.payload &&
+      message.payload.embeds &&
+      message.payload.files &&
+      message.payload.files.length > 0
+  );
+  assert.ok(state.statusChecked, '!poker status was exercised mid-hand');
+  assert.ok(statusReply, '!poker status answered with a table picture');
+  assert.strictEqual(statusReply.payload.components, undefined, 'status has no buttons');
 
   assert.ok(state.actionPayloads.length > 0, 'turn payloads carried action buttons');
   assert.ok(

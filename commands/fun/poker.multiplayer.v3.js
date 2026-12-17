@@ -966,7 +966,8 @@ async function finishHand(channel, table, tableMessage) {
       revealAll: true,
       winnerIds,
       showBets: false,
-      note: `🏆 ${winnerNames} wins`,
+      pot: totalWon,
+      note: `🏆 ${winnerNames} wins ${formatChips(totalWon)} chips`,
     }),
     'poker-table.png'
   );
@@ -1314,13 +1315,7 @@ async function showStatus(message) {
   }
 
   const file = await pokerTableAttachment(
-    gameState(table, {
-      revealAll: true,
-      winnerIds,
-      showBets: false,
-      pot: totalWon,
-      note: `🏆 ${winnerNames} wins ${formatChips(totalWon)} chips`,
-    }),
+    gameState(table, { note: `Phase: **${PHASE_LABEL[table.gamePhase]}**` }),
     'poker-table.png'
   );
   const embed = buildGameEmbed(table, { note: `Phase: **${PHASE_LABEL[table.gamePhase]}**` });
