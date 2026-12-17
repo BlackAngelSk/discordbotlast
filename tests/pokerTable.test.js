@@ -203,6 +203,48 @@ test('side pots split by contribution level', () => {
   assert.deepStrictEqual(pots[1].eligiblePlayers.sort(), [b.userId, c.userId].sort());
 });
 
+test('a lone player still facing a bet must act', () => {
+  const table = freshTable();
+  seatPlayers(table, 3);
+  table.startHand();
+
+  const [a, b, c] = table.getAllPlayers();
+  a.chips = 0;
+  a.allIn = true;
+  a.totalBet = 100;
+  b.chips = 0;
+  b.allIn = true;
+  b.totalBet = 50;
+  c.bet = 0;
+  table.currentBet = 100;
+  table.pot = 250;
+
+  assert.strictEqual(table.getActionablePlayers().length, 1);
+  assert.strictEqual(
+    table.isBettingRoundComplete(),
+    false,
+    'the only player left owes 100 and gets to call or fold'
+  );
+
+  table.playerCall(c.userId);
+  assert.strictEqual(table.isBettingRoundComplete(), true, 'round closes once they call');
+});
+
+test('nobody owing chips closes the round with one player left', () => {
+  const table = freshTable();
+  seatPlayers(table, 3);
+  table.startHand();
+
+  const [a, b, c] = table.getAllPlayers();
+  a.allIn = true;
+  b.allIn = true;
+  table.currentBet = 0;
+  c.bet = 0;
+
+  assert.strictEqual(table.getActionablePlayers().length, 1);
+  assert.strictEqual(table.isBettingRoundComplete(), true, 'no bet to answer, nothing to do');
+});
+
 test('busted players are dropped when the next hand starts', () => {
   const table = freshTable();
   seatPlayers(table, 3);

@@ -356,6 +356,62 @@ async function runFlow() {
     assert.strictEqual(total, 3000, `chips conserved per hand (${total})`);
   }
 
+  // Every edit must be a payload Discord will actually accept. A nested
+  // components array once made Discord reject the turn edit, so the table
+  // showed but no action buttons ever appeared.
+  state.actionPayloads = [];
+  for (const edit of lobbyMessage.edits) {
+    if (edit.components === undefined) continue;
+    assert.ok(Array.isArray(edit.components), 'components must be a flat array');
+    assert.ok(edit.components.length <= 5, 'at most 5 component rows');
+
+    for (const row of edit.components) {
+      assert.ok(!Array.isArray(row), 'no nested component arrays');
+      const json = row.toJSON();
+      assert.strictEqual(json.type, 1, 'every component is an ACTION_ROW');
+      assert.ok(json.components.length > 0 && json.components.length <= 5, '1-5 buttons per row');
+
+      for (const button of json.components) {
+        assert.strictEqual(button.type, 2, 'row children are buttons');
+        assert.ok(button.custom_id.length <= 100, 'customId fits Discord limit');
+      }
+
+      const ids = json.components.map((button) => button.custom_id);
+      if (ids.some((id) => id.startsWith('poker_tbl_act_'))) state.actionPayloads.push(edit);
+    }
+  }
+
+  assert.ok(state.actionPayloads.length > 0, 'turn payloads carried action buttons');
+  assert.ok(
+    state.actionPayloads.some((edit) =>
+      edit.components.some((row) =>
+        row.toJSON().components.some((button) => button.custom_id.startsWith('poker_tbl_act_'))
+      )
+    ),
+    'at least one edit offered fold/call/raise'
+  );
+
+  const firstActionPayload = state.actionPayloads[0];
+  const actionIds = firstActionPayload.components.flatMap((row) =>
+    row.toJSON().components.map((button) => button.custom_id)
+  );
+  assert.ok(
+    actionIds.some((id) => id.endsWith('_fold')),
+    'Fold button present'
+  );
+  assert.ok(
+    actionIds.some((id) => id.endsWith('_call') || id.endsWith('_check')),
+    'Call/Check button present'
+  );
+  assert.ok(
+    actionIds.some((id) => id.includes('_raise_')),
+    'raise buttons present'
+  );
+  assert.ok(
+    actionIds.some((id) => id.includes('poker_tbl_hand_')),
+    'view-cards button present'
+  );
+
   PokerTableManager.cleanupInactiveTables(0);
   return { state };
 }

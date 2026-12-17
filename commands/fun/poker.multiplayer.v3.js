@@ -542,7 +542,9 @@ async function runHand(channel, table, tableMessage) {
 async function bettingRound(channel, table, tableMessage) {
   let guard = 0;
 
-  while (table.getActionablePlayers().length > 1 && guard++ < 250) {
+  while (guard++ < 250) {
+    const actionable = table.getActionablePlayers();
+    if (actionable.length === 0) break;
     if (table.isBettingRoundComplete()) break;
 
     const player = table.getCurrentPlayer();
@@ -572,13 +574,13 @@ async function bettingRound(channel, table, tableMessage) {
 }
 
 async function promptTurn(channel, table, tableMessage, player) {
-  const note = `▶️ **${player.username}** to act · ${TURN_SECONDS}s`;
+  const note = `▶️ <@${player.userId}> to act · ${TURN_SECONDS}s`;
 
   await renderTableState(tableMessage, table, {
     note,
     phaseLabel: PHASE_LABEL[table.gamePhase],
     turnUserId: player.userId,
-    components: [buildActionRow(table, player), buildUtilityRow(table)],
+    components: [...buildActionRow(table, player), buildUtilityRow(table)],
   });
 
   return new Promise((resolve) => {
@@ -821,6 +823,7 @@ function buildUtilityRow(table) {
 
 async function finishHand(channel, table, tableMessage) {
   const active = table.getActivePlayers();
+  const potTotal = table.pot;
   const payouts = new Map();
   const winners = [];
   const potLines = [];
@@ -869,6 +872,17 @@ async function finishHand(channel, table, tableMessage) {
           .join(' & ')}`
       );
     }
+  }
+
+  // Safety net: side-pot rounding must never swallow chips. Anything left
+  // over goes to the first remaining player so stacks always add up.
+  const distributed = Array.from(payouts.values()).reduce((sum, amount) => sum + amount, 0);
+  if (active.length > 0 && distributed < potTotal) {
+    const fallback = active[0];
+    const missing = potTotal - distributed;
+    fallback.chips += missing;
+    payouts.set(fallback.userId, (payouts.get(fallback.userId) || 0) + missing);
+    if (!winners.includes(fallback)) winners.push(fallback);
   }
 
   // The pot has been handed out — clear it so the table picture and the
@@ -1156,14 +1170,38 @@ async function renderTableState(tableMessage, table, options = {}) {
   const state = gameState(table, options);
   const file = await pokerTableAttachment(state, 'poker-table.png');
   const embed = buildGameEmbed(table, options);
-  const payload = { embeds: [embed], components: options.components || [] };
+  const payload = { embeds: [embed], components: normalizeComponents(options.components) };
 
   if (file) {
     embed.setImage('attachment://poker-table.png');
     payload.files = [file];
   }
 
-  await tableMessage.edit(payload).catch(() => {});
+  await tableMessage.edit(payload).catch(warnEditFailure);
+}
+
+/**
+ * Builders may return a single row or an array of rows, and one accidental
+ * nested array makes Discord reject the whole edit (components[0]: expected
+ * object) — which meant no buttons and a silent timeout. Flatten and validate
+ * here so a bad payload can never reach the API.
+ */
+let editFailureLogged = false;
+
+function warnEditFailure(error) {
+  // A rejected edit used to fail silently — the table froze with no buttons.
+  if (editFailureLogged) return;
+  editFailureLogged = true;
+  console.warn(`[poker] table edit failed: ${error.message}`);
+}
+
+function normalizeComponents(components) {
+  const rows = [];
+  for (const entry of components || []) {
+    if (Array.isArray(entry)) rows.push(...entry);
+    else if (entry) rows.push(entry);
+  }
+  return rows.filter((row) => row instanceof ActionRowBuilder);
 }
 
 function buildGameEmbed(table, options = {}) {

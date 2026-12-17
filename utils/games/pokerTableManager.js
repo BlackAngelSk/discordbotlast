@@ -374,7 +374,10 @@ class PokerTable {
   /** True when every player who can act has matched the bet and acted. */
   isBettingRoundComplete() {
     const actionable = this.getActionablePlayers();
-    if (actionable.length <= 1) return true;
+    if (actionable.length === 0) return true;
+    // With one player left they still get to call a shove or fold — they just
+    // cannot open a bet with nobody left to answer it.
+    if (actionable.length === 1) return actionable[0].bet >= this.currentBet;
     return actionable.every((p) => p.hasActedThisRound && (p.bet === this.currentBet || p.allIn));
   }
 
