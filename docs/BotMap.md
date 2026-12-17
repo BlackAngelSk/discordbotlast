@@ -75,7 +75,7 @@ transfer.js          Transfer currency between users
 weekly.js            Weekly currency reward
 ```
 
-### Fun (32 files) - `commands/fun/`
+### Fun (34 files) - `commands/fun/`
 
 ```
 2048.js              2048 puzzle game
@@ -98,9 +98,8 @@ mines.js             Minesweeper game
 minigame.js          Generic minigame
 pacman.js            Pac-Man clone
 pet.js               Pet system
-poker.js             Poker (single player)
-poker.multiplayer.js Poker (multiplayer v1)
-poker.multiplayer.v2.js Poker (multiplayer v2)
+poker.js             Poker (proxy → poker.multiplayer.v3)
+poker.multiplayer.v3.js Poker (multiplayer, chips only + avatar table)
 propose.js           Couple proposal
 reject.js            Couple rejection
 roulette.js          Roulette game
@@ -305,14 +304,16 @@ ttt.js               Tic Tac Toe
 
 ### Games & Mini-games
 
-| File                   | Purpose                  |
-| ---------------------- | ------------------------ |
-| `pokerTableManager.js` | Multiplayer poker tables |
-| `playingCards.js`      | Card deck utilities      |
-| `horseRaceManager.js`  | Horse race logic         |
-| `tetrisSession.js`     | Tetris game session      |
-| `petManager.js`        | Pet system               |
-| `heistManager.js`      | Heist mini-game          |
+| File                    | Purpose                                           |
+| ----------------------- | ------------------------------------------------- |
+| `pokerTableManager.js`  | Coin-free poker tables (seats, blinds, side pots) |
+| `pokerTableRenderer.js` | Table picture: felt, seats, avatars, board        |
+| `pokerHandEvaluator.js` | 5-card hand ranking / comparison                  |
+| `playingCards.js`       | Card deck utilities                               |
+| `horseRaceManager.js`   | Horse race logic                                  |
+| `tetrisSession.js`      | Tetris game session                               |
+| `petManager.js`         | Pet system                                        |
+| `heistManager.js`       | Heist mini-game                                   |
 
 ### Alerts & External APIs
 

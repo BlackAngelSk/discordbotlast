@@ -1,10 +1,30 @@
+'use strict';
+
+/**
+ * Coin-free multiplayer poker tables.
+ *
+ * Every player is dealt a fixed chip stack when they sit down — no economy
+ * balance, no buy-in, no refunds. Chips are only valid for the life of the
+ * table, which keeps the game playable for anyone and removes every coin
+ * transfer from the command flow.
+ */
+
 const { createShuffledDeck } = require('./playingCards');
 
+const DEFAULTS = {
+  maxSeats: 6,
+  startingStack: 1000,
+  bigBlind: 20,
+};
+
 class PokerPlayer {
-  constructor(userId, username, initialChips) {
+  constructor({ userId, username, seatIndex, chips, avatarUrl = null }) {
     this.userId = userId;
     this.username = username;
-    this.chips = initialChips;
+    this.avatarUrl = avatarUrl;
+    this.seatIndex = seatIndex;
+    this.chips = chips;
+    this.startingChips = chips;
     this.hole = [];
     this.bet = 0;
     this.totalBet = 0;
@@ -13,8 +33,8 @@ class PokerPlayer {
     this.isButton = false;
     this.isSmallBlind = false;
     this.isBigBlind = false;
-    this.originalBuyIn = initialChips;
     this.hasActedThisRound = false;
+    this.eliminated = false;
   }
 
   reset() {
@@ -28,63 +48,92 @@ class PokerPlayer {
 }
 
 class PokerTable {
-  constructor(tableId, guildId, channelId, minBet = 10, maxPlayers = 6) {
+  constructor(tableId, guildId, channelId, options = {}) {
     this.tableId = tableId;
     this.guildId = guildId;
     this.channelId = channelId;
-    this.minBet = minBet;
-    this.maxPlayers = maxPlayers;
+
+    this.maxSeats = clampInt(options.maxSeats, 2, 8, DEFAULTS.maxSeats);
+    this.startingStack = clampInt(options.startingStack, 100, 1_000_000, DEFAULTS.startingStack);
+    this.bigBlind = clampInt(
+      options.bigBlind,
+      2,
+      Math.floor(this.startingStack / 2),
+      DEFAULTS.bigBlind
+    );
+    this.smallBlind = Math.max(1, Math.floor(this.bigBlind / 2));
 
     this.players = new Map(); // userId -> PokerPlayer
+    this.seats = new Array(this.maxSeats).fill(null); // seatIndex -> userId
+    this.hostId = null;
+    this.messageId = null;
+
     this.deck = [];
     this.community = [];
     this.pot = 0;
-    this.sidePots = []; // Calculated at showdown
-    this.currentBet = minBet;
+    this.currentBet = 0;
     this.currentPlayerIndex = 0;
     this.gameStarted = false;
-    this.gamePhase = 'waiting'; // waiting, preflop, flop, turn, river, showdown
+    this.gamePhase = 'waiting'; // waiting | preflop | flop | turn | river | showdown
+    this.handNumber = 0;
+    this.buttonSeat = -1;
     this.lastActivityTime = Date.now();
-    this.buttonPosition = -1; // Will be 0 on first hand
-    this.actionCounter = 0;
-    this.hostId = null;
-
-    // Raise tracking for minimum raise enforcement
-    this.lastRaiseAmount = minBet; // The size of the last raise
+    this.lastRaiseAmount = this.bigBlind;
     this.lastAggressorId = null;
-
-    // Optional game settings
-    this.anteEnabled = false;
-    this.anteAmount = 0;
-
-    // Stats
-    this.handsPlayed = 0;
   }
 
-  addPlayer(userId, username, chips) {
-    if (this.players.size >= this.maxPlayers) {
-      return false;
-    }
-    if (this.gameStarted) {
-      return false;
-    }
-    if (this.players.has(userId)) {
-      return false;
-    }
-    this.players.set(userId, new PokerPlayer(userId, username, chips));
-    return true;
+  // ── Seating ────────────────────────────────────────────────
+
+  get freeSeat() {
+    return this.seats.findIndex((userId) => userId === null);
+  }
+
+  addPlayer(userId, username, options = {}) {
+    if (this.players.has(userId))
+      return { ok: false, error: 'You are already seated at this table.' };
+    if (this.gameStarted) return { ok: false, error: 'This hand is already running.' };
+
+    const seatIndex = this.freeSeat;
+    if (seatIndex === -1) return { ok: false, error: 'This table is full.' };
+
+    const player = new PokerPlayer({
+      userId,
+      username,
+      seatIndex,
+      chips: options.chips || this.startingStack,
+      avatarUrl: options.avatarUrl || null,
+    });
+
+    this.players.set(userId, player);
+    this.seats[seatIndex] = userId;
+    if (!this.hostId) this.hostId = userId;
+    this.touch();
+    return { ok: true, player };
   }
 
   removePlayer(userId) {
-    return this.players.delete(userId);
+    const player = this.players.get(userId);
+    if (!player) return false;
+
+    if (this.seats[player.seatIndex] === userId) this.seats[player.seatIndex] = null;
+    this.players.delete(userId);
+
+    if (this.hostId === userId) {
+      const next = this.getAllPlayers()[0];
+      this.hostId = next ? next.userId : null;
+    }
+
+    this.touch();
+    return true;
   }
 
   getPlayer(userId) {
-    return this.players.get(userId);
+    return this.players.get(userId) || null;
   }
 
+  /** Players ordered by seat, which is also the table's action order. */
   getAllPlayers() {
-    return Array.from(this.players.values());
+    return Array.from(this.players.values()).sort((a, b) => a.seatIndex - b.seatIndex);
   }
 
   getActivePlayers() {
@@ -100,131 +149,106 @@ class PokerTable {
   }
 
   canStartGame() {
-    return this.players.size >= 2 && this.players.size <= this.maxPlayers;
+    return this.players.size >= 2;
   }
 
-  startGame() {
-    if (!this.canStartGame()) {
-      return false;
+  touch() {
+    this.lastActivityTime = Date.now();
+  }
+
+  // ── Hand lifecycle ─────────────────────────────────────────
+
+  startHand() {
+    if (!this.canStartGame()) return false;
+
+    // Drop anyone who lost their stack in an earlier hand.
+    for (const player of this.getAllPlayers()) {
+      if (player.chips <= 0) this.removePlayer(player.userId);
     }
+    if (!this.canStartGame()) return false;
+
     this.gameStarted = true;
     this.gamePhase = 'preflop';
-    this.actionCounter = 0;
-    this.handsPlayed++;
-    this.setupGame();
+    this.handNumber += 1;
+    this.setupHand();
+    this.touch();
     return true;
   }
 
-  setupGame() {
-    this.deck = this.createDeck();
+  setupHand() {
+    this.deck = createShuffledDeck();
     this.community = [];
     this.pot = 0;
-    this.sidePots = [];
-    this.lastRaiseAmount = this.minBet;
+    this.currentBet = 0;
+    this.lastRaiseAmount = this.bigBlind;
     this.lastAggressorId = null;
 
     const players = this.getAllPlayers();
-    const playerCount = players.length;
+    const count = players.length;
 
-    // Rotate button
-    this.buttonPosition = (this.buttonPosition + 1) % playerCount;
-
-    players.forEach((p, i) => {
+    players.forEach((p) => {
       p.reset();
       p.isButton = false;
       p.isSmallBlind = false;
       p.isBigBlind = false;
     });
 
-    players[this.buttonPosition].isButton = true;
+    // Move the button to the next occupied seat (wrapping around).
+    const occupied = this.seats.map((userId, index) => (userId ? index : -1)).filter((i) => i >= 0);
+    const nextSeat =
+      this.buttonSeat === -1 ? occupied[0] : occupied.find((i) => i > this.buttonSeat);
+    this.buttonSeat = nextSeat === undefined ? occupied[0] : nextSeat;
 
-    // Heads-up (2 players): button = small blind, other = big blind
-    if (playerCount === 2) {
-      players[this.buttonPosition].isSmallBlind = true;
-      players[(this.buttonPosition + 1) % playerCount].isBigBlind = true;
-    } else {
-      players[(this.buttonPosition + 1) % playerCount].isSmallBlind = true;
-      players[(this.buttonPosition + 2) % playerCount].isBigBlind = true;
+    const buttonIndex = players.findIndex((p) => p.seatIndex === this.buttonSeat);
+    const sbIndex = count === 2 ? buttonIndex : (buttonIndex + 1) % count;
+    const bbIndex = count === 2 ? (buttonIndex + 1) % count : (buttonIndex + 2) % count;
+
+    players[buttonIndex].isButton = true;
+    players[sbIndex].isSmallBlind = true;
+    players[bbIndex].isBigBlind = true;
+
+    // Deal two cards each, one at a time like a real dealer.
+    for (let round = 0; round < 2; round++) {
+      for (const player of players) player.hole.push(this.deck.pop());
     }
 
-    // Deal hole cards
-    for (let i = 0; i < 2; i++) {
-      players.forEach((p) => {
-        p.hole.push(this.deck.pop());
-      });
-    }
+    const sbPlayer = players[sbIndex];
+    const bbPlayer = players[bbIndex];
+    this.postBlind(sbPlayer, Math.min(this.smallBlind, sbPlayer.chips));
+    this.postBlind(bbPlayer, Math.min(this.bigBlind, bbPlayer.chips));
 
-    // Post blinds
-    const smallBlindPlayer = players.find((p) => p.isSmallBlind);
-    const bigBlindPlayer = players.find((p) => p.isBigBlind);
+    this.currentBet = Math.max(sbPlayer.bet, bbPlayer.bet);
+    this.lastRaiseAmount = this.bigBlind;
 
-    const smallBlindAmount = Math.min(Math.floor(this.minBet / 2), smallBlindPlayer.chips);
-    smallBlindPlayer.chips -= smallBlindAmount;
-    smallBlindPlayer.bet = smallBlindAmount;
-    smallBlindPlayer.totalBet = smallBlindAmount;
-    this.pot += smallBlindAmount;
-
-    const bigBlindAmount = Math.min(this.minBet, bigBlindPlayer.chips);
-    bigBlindPlayer.chips -= bigBlindAmount;
-    bigBlindPlayer.bet = bigBlindAmount;
-    bigBlindPlayer.totalBet = bigBlindAmount;
-    this.pot += bigBlindAmount;
-
-    if (smallBlindPlayer.chips === 0) smallBlindPlayer.allIn = true;
-    if (bigBlindPlayer.chips === 0) bigBlindPlayer.allIn = true;
-
-    this.currentBet = bigBlindAmount;
-    this.lastRaiseAmount = bigBlindAmount;
-
-    // Post ante if enabled
-    if (this.anteEnabled && this.anteAmount > 0) {
-      for (const p of players) {
-        const ante = Math.min(this.anteAmount, p.chips);
-        p.chips -= ante;
-        p.totalBet += ante;
-        this.pot += ante;
-      }
-    }
-
-    // Set current player: heads-up = button (SB), otherwise first player after BB
-    if (playerCount === 2) {
-      // Heads-up: button/SB acts first preflop
-      this.currentPlayerIndex = this.buttonPosition;
-    } else {
-      this.currentPlayerIndex = (this.buttonPosition + 3) % playerCount;
-    }
-
-    // Skip players who are all-in
-    this._skipAllInPlayers();
+    // Preflop action starts left of the big blind (heads-up: the button acts first).
+    this.currentPlayerIndex = count === 2 ? buttonIndex : (bbIndex + 1) % count;
+    this.skipInactive();
   }
 
-  createDeck() {
-    return createShuffledDeck();
+  postBlind(player, amount) {
+    const posted = Math.min(amount, player.chips);
+    player.chips -= posted;
+    player.bet += posted;
+    player.totalBet += posted;
+    this.pot += posted;
+    if (player.chips === 0) player.allIn = true;
   }
 
   getCurrentPlayer() {
     const players = this.getAllPlayers();
     if (players.length === 0) return null;
-    const idx = this.currentPlayerIndex % players.length;
-    return players[idx];
+    return players[this.currentPlayerIndex % players.length] || null;
   }
 
-  /**
-   * Skip to the next player who can act (not folded, not all-in).
-   * Returns false if no actionable players remain (or only one).
-   */
-  _skipAllInPlayers() {
+  /** Advance to the next player who can still act; false when nobody can. */
+  skipInactive() {
     const players = this.getAllPlayers();
     if (players.length === 0) return false;
 
-    let attempts = 0;
-    while (attempts < players.length) {
+    for (let attempts = 0; attempts < players.length; attempts++) {
       const current = this.getCurrentPlayer();
-      if (current && !current.folded && !current.allIn) {
-        return true;
-      }
+      if (current && !current.folded && !current.allIn) return true;
       this.currentPlayerIndex = (this.currentPlayerIndex + 1) % players.length;
-      attempts++;
     }
     return false;
   }
@@ -232,54 +256,43 @@ class PokerTable {
   nextPlayer() {
     const players = this.getAllPlayers();
     if (players.length === 0) return;
-
     this.currentPlayerIndex = (this.currentPlayerIndex + 1) % players.length;
-    this._skipAllInPlayers();
-    this.lastActivityTime = Date.now();
+    this.skipInactive();
+    this.touch();
   }
 
-  /**
-   * Calculate the minimum raise amount.
-   * In standard poker, a raise must be at least the size of the previous raise.
-   */
   getMinRaise() {
-    return Math.max(this.currentBet + this.lastRaiseAmount, this.minBet);
+    return Math.max(this.currentBet + this.lastRaiseAmount, this.bigBlind);
   }
+
+  // ── Actions ────────────────────────────────────────────────
 
   playerBet(userId, amount) {
     const player = this.getPlayer(userId);
-    if (!player || player.folded) return false;
+    if (!player || player.folded || player.allIn) return false;
 
-    amount = Math.min(amount, player.chips);
-    if (amount <= 0) return false;
+    const contribution = Math.min(Math.max(0, Math.floor(amount)), player.chips);
+    if (contribution <= 0) return false;
 
-    const previousBet = player.bet;
-    player.chips -= amount;
-    player.bet += amount;
-    player.totalBet += amount;
-    this.pot += amount;
+    player.chips -= contribution;
+    player.bet += contribution;
+    player.totalBet += contribution;
+    this.pot += contribution;
 
-    const newBetTotal = player.bet;
-    if (newBetTotal > this.currentBet) {
-      const raiseSize = newBetTotal - this.currentBet;
-      this.lastRaiseAmount = raiseSize;
+    if (player.bet > this.currentBet) {
+      const raiseSize = player.bet - this.currentBet;
+      this.lastRaiseAmount = Math.max(raiseSize, this.bigBlind);
       this.lastAggressorId = userId;
-      this.currentBet = newBetTotal;
+      this.currentBet = player.bet;
+      // A raise reopens the action for everybody else.
+      for (const other of this.getAllPlayers()) {
+        if (other.userId !== userId && !other.folded) other.hasActedThisRound = false;
+      }
     }
 
-    if (player.chips === 0) {
-      player.allIn = true;
-    }
-
-    this.actionCounter++;
-    return true;
-  }
-
-  playerFold(userId) {
-    const player = this.getPlayer(userId);
-    if (!player || player.folded) return false;
-    player.folded = true;
-    this.actionCounter++;
+    if (player.chips === 0) player.allIn = true;
+    player.hasActedThisRound = true;
+    this.touch();
     return true;
   }
 
@@ -287,9 +300,9 @@ class PokerTable {
     const player = this.getPlayer(userId);
     if (!player || player.folded || player.allIn) return false;
 
-    const amount = this.currentBet - player.bet;
-    if (amount <= 0) return false;
-    return this.playerBet(userId, amount);
+    const toCall = this.currentBet - player.bet;
+    if (toCall <= 0) return false;
+    return this.playerBet(userId, toCall);
   }
 
   playerCheck(userId) {
@@ -297,232 +310,207 @@ class PokerTable {
     if (!player || player.folded || player.allIn) return false;
     if (player.bet !== this.currentBet) return false;
     player.hasActedThisRound = true;
-    this.actionCounter++;
+    this.touch();
     return true;
   }
 
+  playerFold(userId) {
+    const player = this.getPlayer(userId);
+    if (!player || player.folded) return false;
+    player.folded = true;
+    player.hasActedThisRound = true;
+    this.touch();
+    return true;
+  }
+
+  // ── Streets ────────────────────────────────────────────────
+
   dealFlop() {
-    if (this.deck.length < 3) return false;
-    this.deck.pop(); // Burn card
+    if (this.deck.length < 4) return false;
+    this.deck.pop(); // burn
     this.community.push(this.deck.pop(), this.deck.pop(), this.deck.pop());
     this.gamePhase = 'flop';
-    this.resetBetting();
+    this.openStreet();
     return true;
   }
 
   dealTurn() {
     if (this.deck.length < 2) return false;
-    this.deck.pop(); // Burn card
+    this.deck.pop();
     this.community.push(this.deck.pop());
     this.gamePhase = 'turn';
-    this.resetBetting();
+    this.openStreet();
     return true;
   }
 
   dealRiver() {
     if (this.deck.length < 2) return false;
-    this.deck.pop(); // Burn card
+    this.deck.pop();
     this.community.push(this.deck.pop());
     this.gamePhase = 'river';
-    this.resetBetting();
+    this.openStreet();
     return true;
   }
 
-  resetBetting() {
-    const activePlayers = this.getAllPlayers();
-    activePlayers.forEach((p) => {
-      if (!p.folded) {
-        p.bet = 0;
-        p.hasActedThisRound = false;
+  openStreet() {
+    for (const player of this.getAllPlayers()) {
+      if (!player.folded) {
+        player.bet = 0;
+        player.hasActedThisRound = false;
       }
-    });
+    }
     this.currentBet = 0;
-    this.lastRaiseAmount = this.minBet;
+    this.lastRaiseAmount = this.bigBlind;
     this.lastAggressorId = null;
 
-    // Post-flop: first to act is first active player after button
-    const playerCount = activePlayers.length;
-    this.currentPlayerIndex = (this.buttonPosition + 1) % playerCount;
-
-    // Skip folded and all-in players
-    this._skipAllInPlayers();
+    // First active seat left of the button acts first after the flop.
+    const players = this.getAllPlayers();
+    const buttonIndex = players.findIndex((p) => p.isButton);
+    this.currentPlayerIndex = (buttonIndex + 1) % players.length;
+    this.skipInactive();
+    this.touch();
   }
 
-  isRoundComplete() {
-    const activePlayers = this.getActivePlayers();
-    if (activePlayers.length <= 1) return true;
-
+  /** True when every player who can act has matched the bet and acted. */
+  isBettingRoundComplete() {
     const actionable = this.getActionablePlayers();
     if (actionable.length <= 1) return true;
-
-    // All actionable players must have acted and have matching bets
-    return actionable.every((p) => (p.hasActedThisRound || p.bet === this.currentBet) && !p.allIn);
+    return actionable.every((p) => p.hasActedThisRound && (p.bet === this.currentBet || p.allIn));
   }
 
-  /**
-   * Calculate side pots at showdown.
-   * Returns an array of { amount, eligiblePlayers[] } objects.
-   */
+  // ── Pots & payouts ─────────────────────────────────────────
+
   calculatePots() {
-    const allPlayers = this.getAllPlayers();
-
-    // Collect total bets per player
-    const contributions = [];
-    for (const p of allPlayers) {
-      if (p.totalBet > 0) {
-        contributions.push({ userId: p.userId, amount: p.totalBet });
-      }
-    }
-
-    // Sort by contribution ascending
-    contributions.sort((a, b) => a.amount - b.amount);
+    const contributions = this.getAllPlayers()
+      .filter((p) => p.totalBet > 0)
+      .map((p) => ({ userId: p.userId, amount: p.totalBet, folded: p.folded }))
+      .sort((a, b) => a.amount - b.amount);
 
     const pots = [];
-    let processedAmount = 0;
+    let processed = 0;
 
     for (let i = 0; i < contributions.length; i++) {
-      const currentAmount = contributions[i].amount;
-      if (currentAmount === processedAmount) continue;
+      const level = contributions[i].amount;
+      if (level === processed) continue;
 
-      const levelBet = currentAmount - processedAmount;
-      const eligibleCount = contributions.length - i;
+      const slice = level - processed;
+      const contributors = contributions.length - i;
+      const amount = slice * contributors;
 
-      const potAmount = levelBet * eligibleCount;
-
-      // Find all eligible players (those who bet at least this level and haven't folded)
-      const eligiblePlayers = allPlayers
-        .filter((p) => p.totalBet >= currentAmount && !p.folded)
+      const eligiblePlayers = this.getAllPlayers()
+        .filter((p) => p.totalBet >= level && !p.folded)
         .map((p) => p.userId);
 
-      if (potAmount > 0 && eligiblePlayers.length > 0) {
-        pots.push({ amount: potAmount, eligiblePlayers });
+      if (amount > 0 && eligiblePlayers.length > 0) {
+        pots.push({ amount, eligiblePlayers });
       }
-
-      processedAmount = currentAmount;
+      processed = level;
     }
 
-    // Add any leftover from rounding or odd chips to the main pot
-    const totalCalculated = pots.reduce((sum, p) => sum + p.amount, 0);
-    const difference = this.pot - totalCalculated;
-    if (difference > 0 && pots.length > 0) {
-      pots[0].amount += difference;
-    }
+    const total = pots.reduce((sum, pot) => sum + pot.amount, 0);
+    const remainder = this.pot - total;
+    if (remainder > 0 && pots.length > 0) pots[0].amount += remainder;
+    else if (remainder > 0) pots.push({ amount: remainder, eligiblePlayers: [] });
 
     return pots;
   }
 
-  getWinner() {
-    const activePlayers = this.getActivePlayers();
-    if (activePlayers.length === 1) {
-      return activePlayers[0];
+  /** Folded players' chips stay in the pot; this pays out every side pot. */
+  distribute(payouts) {
+    for (const [userId, amount] of payouts) {
+      const player = this.getPlayer(userId);
+      if (player) player.chips += amount;
     }
-    return null;
   }
 
-  /**
-   * Reset the table for a new hand without closing it.
-   */
-  resetForNewHand() {
+  // ── Reset ──────────────────────────────────────────────────
+
+  /** Clear the table for the next hand, keeping stacks and seats. */
+  resetForNextHand() {
     this.community = [];
     this.pot = 0;
-    this.sidePots = [];
-    this.currentBet = this.minBet;
-    this.lastRaiseAmount = this.minBet;
+    this.currentBet = 0;
+    this.lastRaiseAmount = this.bigBlind;
     this.lastAggressorId = null;
     this.gameStarted = false;
     this.gamePhase = 'waiting';
 
-    // Remove busted players (0 chips)
-    const bustedPlayers = [];
-    for (const [userId, player] of this.players) {
-      if (player.chips <= 0) {
-        bustedPlayers.push(userId);
-      }
-    }
-    for (const userId of bustedPlayers) {
-      this.players.delete(userId);
-    }
-
-    // Reset remaining players
-    for (const player of this.players.values()) {
-      player.reset();
-    }
+    for (const player of this.getAllPlayers()) player.reset();
+    this.touch();
   }
 
   end() {
-    this.gameStarted = false;
-    this.gamePhase = 'waiting';
-    this.community = [];
+    this.resetForNextHand();
     this.deck = [];
-    this.pot = 0;
-    this.sidePots = [];
-    this.currentBet = this.minBet;
-    this.lastRaiseAmount = this.minBet;
-    this.lastAggressorId = null;
-    this.actionCounter = 0;
+    this.gamePhase = 'waiting';
   }
 }
 
 class PokerTableManager {
   constructor() {
-    this.tables = new Map(); // tableId -> PokerTable
-    this.userTables = new Map(); // userId -> tableId
-
-    // Cooldown tracking: userId -> timestamp of last table creation
+    this.tables = new Map();
+    this.userTables = new Map();
     this.createCooldowns = new Map();
-    this.COOLDOWN_MS = 30_000; // 30 seconds between table creations
+    this.COOLDOWN_MS = 15_000;
   }
 
-  createTable(guildId, channelId, minBet = 10, maxPlayers = 6) {
-    const tableId = `poker_${guildId}_${channelId}_${Date.now()}`;
-    const table = new PokerTable(tableId, guildId, channelId, minBet, maxPlayers);
+  createTable(guildId, channelId, options = {}) {
+    const tableId = `poker_${guildId}_${channelId}_${Date.now().toString(36)}`;
+    const table = new PokerTable(tableId, guildId, channelId, options);
     this.tables.set(tableId, table);
     return table;
   }
 
   getTable(tableId) {
-    return this.tables.get(tableId);
+    return this.tables.get(tableId) || null;
   }
 
-  getTableByChannel(guildId, channelId) {
-    for (const [, table] of this.tables) {
-      if (table.guildId === guildId && table.channelId === channelId && table.gameStarted) {
+  getTableByMessage(messageId) {
+    for (const table of this.tables.values()) {
+      if (table.messageId === messageId) return table;
+    }
+    return null;
+  }
+
+  /** Waiting (not started) table in a channel, newest first. */
+  getWaitingTable(guildId, channelId) {
+    const candidates = Array.from(this.tables.values()).filter(
+      (t) =>
+        t.guildId === guildId && t.channelId === channelId && !t.gameStarted && t.freeSeat !== -1
+    );
+    return candidates.length ? candidates[candidates.length - 1] : null;
+  }
+
+  getRunningTable(guildId, channelId) {
+    for (const table of this.tables.values()) {
+      if (table.guildId === guildId && table.channelId === channelId && table.gameStarted)
         return table;
-      }
     }
     return null;
   }
 
   getUserTable(userId) {
     const tableId = this.userTables.get(userId);
-    return tableId ? this.tables.get(tableId) : null;
+    return tableId ? this.tables.get(tableId) || null : null;
   }
 
-  addPlayerToTable(tableId, userId, username, chips) {
+  addPlayerToTable(tableId, userId, username, options = {}) {
     const table = this.tables.get(tableId);
-    if (!table) return false;
+    if (!table) return { ok: false, error: 'That table is gone.' };
 
-    if (table.addPlayer(userId, username, chips)) {
-      this.userTables.set(userId, tableId);
-      return true;
-    }
-    return false;
+    const result = table.addPlayer(userId, username, options);
+    if (result.ok) this.userTables.set(userId, tableId);
+    return result;
   }
 
   removePlayerFromTable(userId) {
-    const tableId = this.userTables.get(userId);
-    if (!tableId) return false;
-
-    const table = this.tables.get(tableId);
+    const table = this.getUserTable(userId);
     if (!table) return false;
 
     table.removePlayer(userId);
     this.userTables.delete(userId);
 
-    if (table.getTotalPlayers() === 0) {
-      this.tables.delete(tableId);
-    }
-
+    if (table.getTotalPlayers() === 0) this.tables.delete(table.tableId);
     return true;
   }
 
@@ -530,22 +518,15 @@ class PokerTableManager {
     const table = this.tables.get(tableId);
     if (!table) return false;
 
-    table.getAllPlayers().forEach((p) => {
-      this.userTables.delete(p.userId);
-    });
-
+    for (const player of table.getAllPlayers()) this.userTables.delete(player.userId);
     this.tables.delete(tableId);
     return true;
   }
 
-  /**
-   * Check if a user is on cooldown for creating tables.
-   * Returns remaining cooldown ms, or 0 if not on cooldown.
-   */
   getCreateCooldown(userId) {
-    const lastCreated = this.createCooldowns.get(userId);
-    if (!lastCreated) return 0;
-    const remaining = this.COOLDOWN_MS - (Date.now() - lastCreated);
+    const last = this.createCooldowns.get(userId);
+    if (!last) return 0;
+    const remaining = this.COOLDOWN_MS - (Date.now() - last);
     return remaining > 0 ? remaining : 0;
   }
 
@@ -553,23 +534,33 @@ class PokerTableManager {
     this.createCooldowns.set(userId, Date.now());
   }
 
-  cleanupInactiveTables(inactivityTimeout = 10 * 60 * 1000) {
+  cleanupInactiveTables(inactivityTimeout = 15 * 60 * 1000) {
     const now = Date.now();
-    const toDelete = [];
+    const removed = [];
 
     for (const [tableId, table] of this.tables) {
       if (now - table.lastActivityTime > inactivityTimeout) {
-        table.getAllPlayers().forEach((p) => {
-          this.userTables.delete(p.userId);
-        });
-        toDelete.push(tableId);
+        for (const player of table.getAllPlayers()) this.userTables.delete(player.userId);
+        removed.push(tableId);
       }
     }
-
-    toDelete.forEach((tableId) => this.tables.delete(tableId));
-    return toDelete.length;
+    removed.forEach((tableId) => this.tables.delete(tableId));
+    return removed.length;
   }
 }
 
+function clampInt(value, min, max, fallback) {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
 const pokerTableManager = new PokerTableManager();
-module.exports = { PokerTableManager: pokerTableManager, PokerTable, PokerPlayer };
+
+module.exports = {
+  PokerTableManager: pokerTableManager,
+  PokerTableManagerClass: PokerTableManager,
+  PokerTable,
+  PokerPlayer,
+  clampInt,
+};

@@ -1,1 +1,1 @@
-module.exports = require('./poker.multiplayer.v2');
+module.exports = require('./poker.multiplayer.v3');

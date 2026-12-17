@@ -49,7 +49,7 @@ class CommandHandler {
       const existing = this.commands.get(command.name);
       if (existing) {
         // Same module object re-exported through another path (e.g. a thin
-        // `poker.js` -> `poker.multiplayer.v2.js` shim): not a clash.
+        // `poker.js` -> `poker.multiplayer.v3.js` shim): not a clash.
         if (existing === command) {
           continue;
         }
