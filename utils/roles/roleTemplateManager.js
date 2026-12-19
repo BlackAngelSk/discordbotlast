@@ -112,7 +112,7 @@ class RoleTemplateManager {
     try {
       const role = await guild.roles.create({
         name: template.name,
-        color: template.color,
+        colors: { primaryColor: template.color },
         hoist: template.hoist,
         permissions: this.convertPermissions(template.permissions),
       });

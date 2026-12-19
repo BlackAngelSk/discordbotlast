@@ -210,7 +210,7 @@ module.exports = {
             } else {
               const newRole = await member.guild.roles.create({
                 name: settings.autoRole,
-                color: 0x99aab5,
+                colors: { primaryColor: 0x99aab5 },
                 reason: 'Auto-created default member role',
               });
 

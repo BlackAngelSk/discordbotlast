@@ -176,7 +176,7 @@ class CustomRoleShop {
       // Create the role
       const role = await guild.roles.create({
         name: item.name,
-        color: item.color,
+        colors: { primaryColor: item.color },
         reason: `Custom role purchased by ${userId}`,
       });
 
@@ -328,7 +328,7 @@ class CustomRoleShop {
           guild.roles.cache.get(roleId) || (await guild.roles.fetch(roleId).catch(() => null));
         if (!role) continue;
 
-        await role.edit({ color });
+        await role.edit({ colors: { primaryColor: color } });
         this.lastAppliedRainbowColor.set(roleId, color);
         processed += 1;
       } catch (e) {

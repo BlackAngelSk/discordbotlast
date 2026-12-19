@@ -257,7 +257,7 @@ async function runServerBuilderPanel(ctx) {
           const color = parseColor(submit.fields.getTextInputValue('color') || '');
           await guild.roles.create({
             name,
-            color: color ?? undefined,
+            colors: color === null ? undefined : { primaryColor: color },
             reason: 'Dashboard builder',
           });
         }
