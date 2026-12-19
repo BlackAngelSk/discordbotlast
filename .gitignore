@@ -76,3 +76,5 @@ math
 bot.pid
 bot.log
 graphify-out/
+data/stats.json
+data/economy.json
