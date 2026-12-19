@@ -80,21 +80,13 @@ function buildOfferKey(offers) {
     .join('|');
 }
 
-function getOfferDurationHours(offer) {
-  const start = new Date(offer.startDate).getTime();
-  const end = new Date(offer.endDate).getTime();
-
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
-    return null;
-  }
-
-  return (end - start) / (1000 * 60 * 60);
+// An offer is "announced" once its id + start date has been posted. Epic jitters the
+// end date between responses, so it must not take part in the key.
+function offerAnnounceKey(offer) {
+  return `${offer.id}:${offer.startDate}`;
 }
 
-function isHolidayStyleOffer(offer) {
-  const durationHours = getOfferDurationHours(offer);
-  return Number.isFinite(durationHours) && durationHours <= 30;
-}
+const ANNOUNCED_HISTORY_LIMIT = 60;
 
 function isPromoActuallyFree(element, promo) {
   const discountPrice = element.price?.totalPrice?.discountPrice;
@@ -194,30 +186,28 @@ class EpicGamesAlertsManager {
   }
 
   shouldSendAlert(config, snapshot) {
-    const now = new Date();
-    const dayOfWeek = now.getDay();
-    const isThursday = dayOfWeek === 4;
+    return this.getUnannouncedOffers(snapshot, config).length > 0;
+  }
 
-    const isHolidayStyleEvent =
-      Array.isArray(snapshot?.currentOffers) && snapshot.currentOffers.some(isHolidayStyleOffer);
+  getUnannouncedOffers(snapshot, config) {
+    const announced = new Set(Array.isArray(config.announcedOffers) ? config.announcedOffers : []);
 
-    // Holiday-style giveaways run daily and usually last about 24 hours.
-    // Regular Epic free-game drops still stay on Thursday.
-    if (!isHolidayStyleEvent && !isThursday) {
-      return false;
+    return (snapshot.currentOffers || []).filter(
+      (offer) => !announced.has(offerAnnounceKey(offer))
+    );
+  }
+
+  pruneAnnounced(keys) {
+    const seen = new Set();
+    const pruned = [];
+
+    for (const key of keys) {
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      pruned.push(key);
     }
 
-    // Prevent duplicate sends if the offer changes more than once in a day.
-    if (config.lastAlertSentDate) {
-      const lastSendDate = new Date(config.lastAlertSentDate);
-      const hoursSinceLast = (now - lastSendDate) / (1000 * 60 * 60);
-
-      if (hoursSinceLast < 24) {
-        return false;
-      }
-    }
-
-    return true;
+    return pruned.slice(-ANNOUNCED_HISTORY_LIMIT);
   }
 
   async init(client) {
@@ -256,6 +246,8 @@ class EpicGamesAlertsManager {
       channelId,
       lastCurrentKey: snapshot ? buildOfferKey(snapshot.currentOffers) : '',
       lastUpcomingKey: snapshot ? buildOfferKey(snapshot.upcomingOffers) : '',
+      // Seeding keeps enabling the alerts from dumping everything already free.
+      announcedOffers: snapshot ? snapshot.currentOffers.map(offerAnnounceKey) : [],
       lastCheckedAt: new Date().toISOString(),
     };
 
@@ -376,19 +368,19 @@ class EpicGamesAlertsManager {
     return unique;
   }
 
-  buildCurrentAlert(snapshot) {
-    if (!snapshot.currentOffers.length) return null;
+  buildCurrentAlert(snapshot, offers = snapshot.currentOffers) {
+    if (!offers.length) return null;
 
-    const summaryEmbed = createSummaryEmbed(snapshot.currentOffers, {
+    const summaryEmbed = createSummaryEmbed(offers, {
       color: 0x313131,
       title:
-        snapshot.currentOffers.length > 1
+        offers.length > 1
           ? '🎮 Epic Games Free Games Available Now'
           : '🎮 Epic Games Free Game Available Now',
       footerText: 'Epic Games Store free games',
     });
 
-    const offerMessages = snapshot.currentOffers.map((offer) => ({
+    const offerMessages = offers.map((offer) => ({
       embeds: [
         createOfferEmbed(offer, {
           color: 0x313131,
@@ -436,28 +428,37 @@ class EpicGamesAlertsManager {
       for (const [guildId, config] of Object.entries(this.data.guilds)) {
         if (!config?.channelId || !this.isFeatureEnabled(guildId)) continue;
 
-        const channel = await fetchChannelSafe(this.client, config.channelId);
-        if (!channel || !channel.isTextBased()) continue;
-
         const isFirstSeen =
           typeof config.lastCurrentKey !== 'string' && typeof config.lastUpcomingKey !== 'string';
         if (isFirstSeen) {
+          config.announcedOffers = this.pruneAnnounced([
+            ...(config.announcedOffers || []),
+            ...snapshot.currentOffers.map(offerAnnounceKey),
+          ]);
           config.lastCurrentKey = currentKey;
           config.lastUpcomingKey = upcomingKey;
           config.lastCheckedAt = snapshot.fetchedAt;
           continue;
         }
 
-        // Only send alert if offer list changed AND it's the right time to send
-        if (config.lastCurrentKey !== currentKey && snapshot.currentOffers.length > 0) {
-          if (this.shouldSendAlert(config, snapshot)) {
-            const payload = this.buildCurrentAlert(snapshot);
-            if (payload) {
-              for (const messagePayload of payload.messages) {
-                await channel.send(messagePayload).catch(() => {});
-              }
-              config.lastAlertSentDate = new Date().toISOString();
-            }
+        const channel = await fetchChannelSafe(this.client, config.channelId);
+        if (!channel || !channel.isTextBased()) continue;
+
+        // Announce anything never posted before, whenever it appears. Gating on a weekday
+        // (or a 24h cooldown) skipped drops that rotated off-schedule and then recorded the
+        // offer as seen, so a single missed poll lost that giveaway for good.
+        const unannounced = this.getUnannouncedOffers(snapshot, config);
+
+        if (unannounced.length > 0) {
+          const payload = this.buildCurrentAlert({ ...snapshot, currentOffers: unannounced });
+          const delivered = await this.deliverAlert(channel, payload, unannounced, guildId);
+
+          if (delivered.length > 0) {
+            config.lastAlertSentDate = new Date().toISOString();
+            config.announcedOffers = this.pruneAnnounced([
+              ...(config.announcedOffers || []),
+              ...delivered.map(offerAnnounceKey),
+            ]);
           }
         }
 
@@ -471,6 +472,41 @@ class EpicGamesAlertsManager {
       this.pollInFlight = false;
     }
   }
+
+  /**
+   * Posts the summary plus one card per offer and returns the offers whose card actually
+   * reached the channel, so a failed send stays unannounced and is retried on the next poll.
+   */
+  async deliverAlert(channel, payload, offers, guildId) {
+    const delivered = [];
+
+    // payload.messages is [summary, ...cards] in the same order as `offers`.
+    for (let index = 0; index < payload.messages.length; index += 1) {
+      try {
+        await channel.send(payload.messages[index]);
+        if (index > 0) delivered.push(offers[index - 1]);
+      } catch (error) {
+        console.error(
+          `Epic Games alert failed to send in guild ${guildId} (${
+            index === 0 ? 'summary' : offers[index - 1]?.title
+          }): ${error.message}`
+        );
+      }
+    }
+
+    if (delivered.length > 0) {
+      console.log(
+        `🎮 Epic Games alert sent in guild ${guildId}: ${delivered
+          .map((offer) => offer.title)
+          .join(', ')}`
+      );
+    }
+
+    return delivered;
+  }
 }
 
 module.exports = new EpicGamesAlertsManager();
+module.exports.EpicGamesAlertsManager = EpicGamesAlertsManager;
+module.exports.offerAnnounceKey = offerAnnounceKey;
+module.exports.buildOfferKey = buildOfferKey;
