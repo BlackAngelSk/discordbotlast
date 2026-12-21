@@ -215,6 +215,39 @@ function dnsError(hostname) {
     process.env.MINECRAFT_STATUS_ATTEMPTS = '1';
   });
 
+  console.log('\nSRV fallback');
+
+  await test('brackets an IPv6 SRV target so the API accepts it', async () => {
+    const dns = require('dns');
+    const originalResolveSrv = dns.promises.resolveSrv;
+    dns.promises.resolveSrv = async () => [
+      { name: '2602:fbaf:800::10.', port: 5861, priority: 1, weight: 1 },
+    ];
+
+    const urls = [];
+    const { module } = installFakeUndici(async (url) => {
+      urls.push(url);
+      if (url.includes('%5B2602')) {
+        return { ok: true, status: 200, json: async () => onlinePayload(url) };
+      }
+
+      return { ok: true, status: 200, json: async () => ({ online: false }) };
+    });
+
+    module.clearMinecraftStatusCache();
+
+    try {
+      const status = await module.fetchMinecraftServerStatus('example.com');
+      assert.strictEqual(status.online, true, 'the SRV target answered online');
+      assert.ok(
+        urls.some((url) => url.includes('%5B2602%3Afbaf%3A800%3A%3A10%5D%3A5861')),
+        `expected a bracketed IPv6 address, got: ${urls.join(', ')}`
+      );
+    } finally {
+      dns.promises.resolveSrv = originalResolveSrv;
+    }
+  });
+
   console.log('\ncache');
 
   await test('serves repeat lookups from cache', async () => {

@@ -271,6 +271,15 @@ const lookupMinecraftServerStatus = async (host, port) => {
       .trim()
       .replace(/\.+$/, '');
 
+  // playit.gg-style SRV records often point at a bare IPv6 literal. The status
+  // APIs need it bracketed (`[2602:fbaf:800::10]:5861`) — unbracketed they
+  // answer `Invalid address value` and the fallback dies silently.
+  const isIpv6Literal = (value) =>
+    String(value || '').includes(':') && /^[0-9a-f:.]+$/i.test(value);
+
+  const formatAddressForApi = (targetHost, targetPort) =>
+    `${isIpv6Literal(targetHost) ? `[${targetHost}]` : targetHost}:${targetPort}`;
+
   const isLoopbackIp = (value) => {
     const ip = String(value || '')
       .trim()
@@ -376,7 +385,7 @@ const lookupMinecraftServerStatus = async (host, port) => {
         }
 
         const payload = await fetchJsonWithTimeout(
-          `${MCSTATUS_API_BASE}/java/${encodeURIComponent(`${targetHost}:${targetPort}`)}`,
+          `${MCSTATUS_API_BASE}/java/${encodeURIComponent(formatAddressForApi(targetHost, targetPort))}`,
           { timeoutMs: Math.min(MINECRAFT_STATUS_TIMEOUT_MS, 5000), attempts: 1 }
         );
         const status = fromMcstatus(payload, 'java', `${targetHost}:${targetPort}`);
