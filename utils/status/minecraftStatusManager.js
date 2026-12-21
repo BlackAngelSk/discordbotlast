@@ -18,6 +18,26 @@ const DISCORD_RETRYABLE_STATUSES = new Set([500, 502, 503, 504]);
 const DISCORD_MAX_RETRY_ATTEMPTS = 3;
 const DISCORD_RETRY_BASE_DELAY_MS = 1200;
 const TRANSIENT_ERROR_THRESHOLD = 3;
+// Network-level error codes that mean "try again later", not "this is broken".
+// EAI_AGAIN is a resolver blip; undici reports it on `.cause` of `fetch failed`.
+const TRANSIENT_STATUS_CODES = new Set([
+  'EAI_AGAIN',
+  'EAI_FAIL',
+  'ENOTFOUND',
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'EPIPE',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'ENETDOWN',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_SOCKET',
+  'UND_ERR_CLOSED',
+  'ABORT_ERR',
+]);
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -374,16 +394,18 @@ class MinecraftStatusManager {
       return true;
     }
 
-    const code = String(error.code || '').toUpperCase();
-    return (
-      code === 'ECONNRESET' ||
-      code === 'ETIMEDOUT' ||
-      code === 'ENOTFOUND' ||
-      code === 'ECONNREFUSED' ||
-      code === 'EAI_AGAIN' ||
-      code === 'UND_ERR_CONNECT_TIMEOUT' ||
-      code === 'ABORT_ERR'
-    );
+    // Check the error and its cause chain: undici's `TypeError: fetch failed`
+    // carries no code of its own, the DNS/socket code sits on `.cause`.
+    let current = error;
+    for (let depth = 0; current && depth < 5; depth += 1) {
+      const code = String(current.code || '').toUpperCase();
+      if (TRANSIENT_STATUS_CODES.has(code)) {
+        return true;
+      }
+      current = current.cause;
+    }
+
+    return false;
   }
 
   async withDiscordRetry(operation, contextLabel) {

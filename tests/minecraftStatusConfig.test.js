@@ -139,6 +139,20 @@ function test(name, fn) {
     assert.strictEqual(engine.readSetting(addressSetting, 'guild-1'), 'other.example.com');
   });
 
+  await test('a DNS blip wrapped in "fetch failed" counts as transient', () => {
+    const cause = new Error('getaddrinfo EAI_AGAIN api.mcsrvstat.us');
+    cause.code = 'EAI_AGAIN';
+    const wrapped = new TypeError('fetch failed');
+    wrapped.cause = cause;
+
+    assert.strictEqual(manager.isTransientStatusError(wrapped), true);
+    assert.strictEqual(manager.isTransientStatusError(new Error('fetch failed')), false);
+    assert.strictEqual(
+      manager.isTransientStatusError(new Error('Status lookup failed with HTTP 500.')),
+      false
+    );
+  });
+
   await Promise.all(pending);
 
   console.log(`\n${passed} passed, ${failed} failed\n`);

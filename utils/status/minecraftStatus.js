@@ -29,6 +29,54 @@ const isTimeoutError = (error) =>
   error?.code === 'ABORT_ERR' ||
   /timed out/i.test(String(error?.message || ''));
 
+// Network-level failures worth another attempt: DNS blips (EAI_AGAIN is literally
+// "temporary failure in name resolution"), dropped sockets and refused connects.
+const TRANSIENT_NETWORK_CODES = new Set([
+  'EAI_AGAIN',
+  'EAI_FAIL',
+  'ENOTFOUND',
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'EPIPE',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'ENETDOWN',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_SOCKET',
+  'UND_ERR_CLOSED',
+  'ERR_STREAM_PREMATURE_CLOSE',
+]);
+
+/**
+ * undici hides the real failure: `fetch()` rejects with a bare
+ * `TypeError: fetch failed` and puts the socket/DNS error on `.cause`
+ * (sometimes nested one level deeper). Walk the chain so logs say
+ * `getaddrinfo EAI_AGAIN api.mcsrvstat.us` instead of `fetch failed`.
+ */
+const describeNetworkError = (error) => {
+  let current = error;
+
+  for (let depth = 0; current && depth < 5; depth += 1) {
+    const code = typeof current.code === 'string' ? current.code.toUpperCase() : '';
+    if (code) {
+      const message = String(current.message || '').trim();
+      return { code, message: message || code };
+    }
+
+    current = current.cause;
+  }
+
+  return { code: '', message: String(error?.message || 'Minecraft status lookup failed.') };
+};
+
+const isTransientNetworkError = (error) => {
+  if (isTimeoutError(error)) return true;
+  return TRANSIENT_NETWORK_CODES.has(describeNetworkError(error).code);
+};
+
 const normalizeMinecraftStatusInput = (hostInput, portInput) => {
   const rawHost = String(hostInput || '').trim();
   if (!rawHost) {
@@ -107,11 +155,11 @@ const lookupMinecraftServerStatus = async (host, port) => {
         return await response.json();
       } catch (error) {
         lastError = error;
-        const isTimeout = isTimeoutError(error);
-        // Only retry timeouts — an HTTP 4xx/5xx will not get better instantly.
-        if (!isTimeout || attempt >= attempts) break;
+        // Retry timeouts and network blips (DNS, dropped sockets). An HTTP
+        // 4xx/5xx will not get better instantly, so don't waste the budget.
+        if (!isTransientNetworkError(error) || attempt >= attempts) break;
 
-        await delay(250 * attempt);
+        await delay(400 * attempt);
       } finally {
         clearTimeout(timeout);
       }
@@ -121,7 +169,19 @@ const lookupMinecraftServerStatus = async (host, port) => {
       throw new Error('Minecraft status lookup timed out.', { cause: lastError });
     }
 
-    throw lastError || new Error('Minecraft status lookup failed.');
+    if (!lastError) {
+      throw new Error('Minecraft status lookup failed.');
+    }
+
+    // Re-throw with the underlying cause visible and its code attached, so the
+    // manager can classify a DNS/socket blip as transient instead of logging a
+    // bare `TypeError: fetch failed` stack trace.
+    const { code, message } = describeNetworkError(lastError);
+    const lookupError = new Error(code ? `Minecraft status lookup failed: ${message}` : message, {
+      cause: lastError,
+    });
+    if (code) lookupError.code = code;
+    throw lookupError;
   };
 
   const toMotdText = (motdValue) => {

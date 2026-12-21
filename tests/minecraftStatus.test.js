@@ -90,6 +90,20 @@ function installFakeUndici(handler) {
   return { calls, module: require(modulePath) };
 }
 
+// What undici actually rejects with on a resolver blip: a bare TypeError whose
+// real cause (and code) sits on `.cause`.
+function dnsError(hostname) {
+  const cause = new Error(`getaddrinfo EAI_AGAIN ${hostname}`);
+  cause.code = 'EAI_AGAIN';
+  cause.errno = -3001;
+  cause.syscall = 'getaddrinfo';
+  cause.hostname = hostname;
+
+  const error = new TypeError('fetch failed');
+  error.cause = cause;
+  return error;
+}
+
 (async () => {
   console.log('\nreturns as soon as one API is online');
 
@@ -127,6 +141,78 @@ function installFakeUndici(handler) {
         return true;
       }
     );
+  });
+
+  console.log('\ntransient network failures');
+
+  await test('retries a DNS blip instead of failing the lookup', async () => {
+    // Wide timeout so the slow second source cannot win the race by aborting.
+    process.env.MINECRAFT_STATUS_TIMEOUT_MS = '5000';
+    process.env.MINECRAFT_STATUS_ATTEMPTS = '2';
+
+    let mcsrvAttempts = 0;
+    const { module } = installFakeUndici(async (url) => {
+      if (url.includes('mcsrvstat.us')) {
+        mcsrvAttempts += 1;
+        if (mcsrvAttempts === 1) throw dnsError('api.mcsrvstat.us');
+        return { ok: true, status: 200, json: async () => onlinePayload(url) };
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      return { ok: true, status: 200, json: async () => ({ online: false }) };
+    });
+
+    module.clearMinecraftStatusCache();
+    const status = await module.fetchMinecraftServerStatus('example.com', 25565);
+
+    assert.strictEqual(mcsrvAttempts, 2, 'the DNS failure was retried');
+    assert.strictEqual(status.online, true);
+
+    process.env.MINECRAFT_STATUS_TIMEOUT_MS = '300';
+    process.env.MINECRAFT_STATUS_ATTEMPTS = '1';
+  });
+
+  await test('surfaces the DNS cause instead of a bare "fetch failed"', async () => {
+    process.env.MINECRAFT_STATUS_ATTEMPTS = '1';
+
+    const { module } = installFakeUndici(async (url) => {
+      throw dnsError(url.includes('mcsrvstat.us') ? 'api.mcsrvstat.us' : 'api.mcstatus.io');
+    });
+
+    module.clearMinecraftStatusCache();
+
+    await assert.rejects(
+      () => module.fetchMinecraftServerStatus('example.com', 25565),
+      (error) => {
+        assert.match(error.message, /EAI_AGAIN/);
+        assert.match(error.message, /api\.mcsrvstat\.us/);
+        assert.strictEqual(error.code, 'EAI_AGAIN', 'code is attached for the manager');
+        assert.ok(error.message.length < 120, 'no giant error payload');
+        return true;
+      }
+    );
+  });
+
+  await test('does not retry a hard HTTP error', async () => {
+    process.env.MINECRAFT_STATUS_ATTEMPTS = '3';
+
+    let mcsrvHits = 0;
+    const { module } = installFakeUndici(async (url) => {
+      if (url.includes('mcsrvstat.us')) {
+        mcsrvHits += 1;
+        return { ok: false, status: 500, json: async () => ({}) };
+      }
+
+      return { ok: true, status: 200, json: async () => ({ online: false }) };
+    });
+
+    module.clearMinecraftStatusCache();
+    const status = await module.fetchMinecraftServerStatus('example.com', 25565);
+
+    assert.strictEqual(mcsrvHits, 1, 'an HTTP 500 is not retried');
+    assert.strictEqual(status.online, false, 'the healthy source still answers');
+
+    process.env.MINECRAFT_STATUS_ATTEMPTS = '1';
   });
 
   console.log('\ncache');
