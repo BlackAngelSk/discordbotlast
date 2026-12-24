@@ -33,7 +33,7 @@
 
 ## 💬 Prefix Commands (`commands/`)
 
-### Admin (18 files) - `commands/admin/`
+### Admin (29 files) - `commands/admin/`
 
 ```
 addcoins.js          add economy currency to users
@@ -48,6 +48,7 @@ cleargamedata.js     Clear game statistics
 epicgames.js         Epic Games alerts config
 features.js          Feature toggles
 giveexp.js           Grant XP to members
+gogfree.js           GOG free games checker + giveaway alerts
 livealerts.js        Live event alerts
 refreshicon.js       Refresh bot icon
 reload.js            Reload commands
@@ -322,6 +323,7 @@ ttt.js               Tic Tac Toe
 | `steamFreeGamesAlertsManager.js` | Steam free games notifier    |
 | `steamGameUpdatesManager.js`     | Steam game update alerts     |
 | `epicGamesAlertsManager.js`      | Epic Games deals             |
+| `gogFreeGamesManager.js`         | GOG giveaway alerts          |
 | `humbleBundle.js`                | Humble bundle listing/prices |
 | `humbleBundleAlerts.js`          | Humble daily digest/alerts   |
 | `minecraftStatusManager.js`      | Minecraft server status      |
@@ -419,7 +421,7 @@ Runs as its own Express app on its own port.
 - `settingsEngine.js` - settings catalog and edit flows (`setup:*` customIds)
 - `economyPanel.js`, `safetyPanel.js`, `serverBuilderPanel.js`, `insightsPanel.js`,
   `communityPanel.js`, `liveAlertsPanel.js`, `ownerPanel.js` - standalone panels
-- `alertTestActions.js` - shared Epic/Steam test-alert senders
+- `alertTestActions.js` - shared Epic/GOG/Steam test-alert senders
 - `componentAwait.js` - timer-safe component/modal awaits
 
 ---

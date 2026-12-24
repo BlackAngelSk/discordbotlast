@@ -9,6 +9,7 @@
  */
 
 const epicGamesAlertsManager = require('../steam/epicGamesAlertsManager');
+const gogFreeGamesManager = require('../gog/gogFreeGamesManager');
 const steamFreeGamesAlertsManager = require('../steam/steamFreeGamesAlertsManager');
 const steamGameUpdatesManager = require('../steam/steamGameUpdatesManager');
 
@@ -56,6 +57,22 @@ async function sendEpicTest(guild, guildId) {
 
   const sent = await sendAll(channel, payload.messages);
   return `🧪 Sent ${sent} Epic Games test message(s) to #${channel.name}`;
+}
+
+/**
+ * @param {import('discord.js').Guild} guild
+ * @param {string} guildId
+ * @returns {Promise<string>}
+ */
+async function sendGogTest(guild, guildId) {
+  const config = gogFreeGamesManager.getGuildConfig(guildId);
+  const channel = resolveChannel(guild, config?.channelId, 'GOG giveaway channel');
+
+  const giveaway = await gogFreeGamesManager.checkGiveaway();
+  if (!giveaway) throw new Error('GOG has no giveaway running right now');
+
+  await channel.send(gogFreeGamesManager.buildGiveawayAlert(giveaway));
+  return `🧪 Sent the running GOG giveaway (${giveaway.title}) to #${channel.name}`;
 }
 
 /**
@@ -129,6 +146,7 @@ async function sendSteamUpdatesTest(guild, guildId) {
 module.exports = {
   resolveChannel,
   sendEpicTest,
+  sendGogTest,
   sendSteamFreeTest,
   sendSteamDealsTest,
   sendSteamUpdatesTest,

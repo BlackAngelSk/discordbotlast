@@ -691,9 +691,9 @@ test('telegram settings read the sync manager config', () => {
 
 console.log('\n=== Alert test actions ===');
 
-test('alerts category exposes the four test-alert actions', () => {
+test('alerts category exposes the five test-alert actions', () => {
   const actions = engine.SETTINGS.alerts.filter((s) => s.kind === 'action');
-  assert.strictEqual(actions.length, 4);
+  assert.strictEqual(actions.length, 5);
   for (const action of actions) {
     assert.strictEqual(typeof action.run, 'function', `${action.key} has no run()`);
     assert.ok(action.hint, `${action.key} needs a hint`);

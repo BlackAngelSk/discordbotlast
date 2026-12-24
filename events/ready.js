@@ -122,6 +122,16 @@ module.exports = {
 
     setTimeout(async () => {
       try {
+        const gogFreeGamesManager = require('../utils/gogFreeGamesManager');
+        await gogFreeGamesManager.init(readyClient);
+        console.log('✅ GOG giveaway alerts polling started');
+      } catch (error) {
+        console.error('Error starting GOG giveaway alerts:', error);
+      }
+    }, 18000);
+
+    setTimeout(async () => {
+      try {
         const steamGameUpdatesManager = require('../utils/steamGameUpdatesManager');
         await steamGameUpdatesManager.init(readyClient);
         console.log('✅ Steam game update polling started');

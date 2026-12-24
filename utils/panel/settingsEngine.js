@@ -37,6 +37,7 @@ const tempVoiceManager = require('../tempVoiceManager');
 const ticketManager = require('../automation/ticketManager');
 const suggestionManager = require('../automation/suggestionManager');
 const epicGamesAlertsManager = require('../steam/epicGamesAlertsManager');
+const gogFreeGamesManager = require('../gog/gogFreeGamesManager');
 const steamFreeGamesAlertsManager = require('../steam/steamFreeGamesAlertsManager');
 const steamGameUpdatesManager = require('../steam/steamGameUpdatesManager');
 const humbleBundleAlerts = require('../bundles/humbleBundleAlerts');
@@ -115,7 +116,7 @@ const CATEGORY_LABELS = {
   voice: 'Voice & TempVC',
   tickets: 'Tickets',
   suggestions: 'Suggestions',
-  alerts: 'Alerts (Epic / Steam)',
+  alerts: 'Alerts (Epic / GOG / Steam)',
   bundles: 'Humble Bundle',
   minecraft: 'Minecraft Server',
   commands: 'Custom Commands',
@@ -763,6 +764,18 @@ const SETTINGS = {
       },
     },
     {
+      key: 'gogChannel',
+      kind: 'channel',
+      label: 'GOG giveaway channel',
+      hint: 'Limited-time free-to-keep giveaways. Empty = disabled.',
+      emoji: '🎁',
+      read: (g) => gogFreeGamesManager.getGuildConfig(g)?.channelId,
+      write: async (g, v) => {
+        if (v) await gogFreeGamesManager.enableAlerts(g, String(v));
+        else await gogFreeGamesManager.disableAlerts(g);
+      },
+    },
+    {
       key: 'steamFreeChannel',
       kind: 'channel',
       label: 'Steam free-games channel',
@@ -806,6 +819,14 @@ const SETTINGS = {
       hint: 'Posts the current Epic free-game offer to the configured channel.',
       emoji: '🧪',
       run: async ({ guild, guildId }) => alertTestActions.sendEpicTest(guild, guildId),
+    },
+    {
+      key: 'previewGog',
+      kind: 'action',
+      label: 'Send test GOG alert',
+      hint: 'Posts the running GOG giveaway to the configured channel.',
+      emoji: '🧪',
+      run: async ({ guild, guildId }) => alertTestActions.sendGogTest(guild, guildId),
     },
     {
       key: 'previewSteamFree',
