@@ -4,3 +4,4 @@
 # Windows launchers must keep CRLF line endings in every checkout
 *.bat text eol=crlf
 *.cmd text eol=crlf
+graphify-out/graph.json merge=graphify
