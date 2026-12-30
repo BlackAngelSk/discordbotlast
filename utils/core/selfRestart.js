@@ -67,14 +67,47 @@ const readPidFile = (file) => {
   }
 };
 
+const readProcCmdline = (value) => {
+  try {
+    return fs.readFileSync('/proc/' + value + '/cmdline', 'utf8').replace(/\\0+/g, ' ').trim();
+  } catch {
+    return null;
+  }
+};
+
+// A stale lock PID can be reused after a reboot by a root/kernel process
+// (EPERM); only a node process for this checkout counts as the bot.
+const isBotProcess = (value) => {
+  const cmdline = readProcCmdline(value);
+  if (cmdline === null) return true;
+  if (!cmdline) return false;
+  const argv = cmdline.split(' ');
+  const base = String(argv[0] || '')
+    .split('/')
+    .pop()
+    .split('\\\\')
+    .pop()
+    .toLowerCase();
+  if (base !== 'node' && base !== 'nodejs' && base !== 'node.exe') return false;
+  if (cmdline.includes(cwd)) return true;
+  try {
+    return fs.realpathSync('/proc/' + value + '/cwd') === fs.realpathSync(cwd);
+  } catch {
+    return argv.some((arg) => String(arg).split('/').pop() === 'index.js');
+  }
+};
+
 const isAlive = (value) => {
   if (!Number.isInteger(value) || value <= 0) return false;
+  let exists;
   try {
     process.kill(value, 0);
-    return true;
+    exists = true;
   } catch (error) {
-    return Boolean(error && error.code === 'EPERM');
+    exists = Boolean(error && error.code === 'EPERM');
   }
+  if (!exists) return false;
+  return isBotProcess(value);
 };
 
 // Windows keeps a dead PID visible after a crash, and a reused PID can make

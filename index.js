@@ -6,15 +6,12 @@ require('dotenv').config({
 });
 
 const INSTANCE_LOCK_FILE = path.join(__dirname, '.discord-bot.lock');
+const { isPidRunning: isBotPidRunning } = require('./utils/core/instanceLock');
 
+// A stale lock PID can be reused after a reboot by a root/kernel process
+// (EPERM) — `instanceLock` verifies the command line so only this bot blocks boot.
 function isPidRunning(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error?.code === 'EPERM';
-  }
+  return isBotPidRunning(pid, __dirname);
 }
 
 function readLockPid() {
