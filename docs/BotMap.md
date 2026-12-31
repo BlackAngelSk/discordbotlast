@@ -76,7 +76,7 @@ transfer.js          Transfer currency between users
 weekly.js            Weekly currency reward
 ```
 
-### Fun (34 files) - `commands/fun/`
+### Fun (35 files) - `commands/fun/`
 
 ```
 2048.js              2048 puzzle game
@@ -95,6 +95,7 @@ hello.js             Greeting responses
 horserace.js         Horse racing
 horseracehistory.js  Race history
 hunt.js              Hunting mini-game
+linkpol.js           LinkedIn or Interpol guessing game
 mines.js             Minesweeper game
 minigame.js          Generic minigame
 pacman.js            Pac-Man clone
@@ -315,6 +316,7 @@ ttt.js               Tic Tac Toe
 | `tetrisSession.js`      | Tetris game session                               |
 | `petManager.js`         | Pet system                                        |
 | `heistManager.js`       | Heist mini-game                                   |
+| `linkpol.js`            | LinkedIn or Interpol game: data pools, payloads   |
 
 ### Alerts & External APIs
 

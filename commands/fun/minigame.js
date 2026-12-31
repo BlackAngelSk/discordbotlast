@@ -999,7 +999,8 @@ async function playSlots(message) {
 module.exports = {
   name: 'minigames',
   aliases: ['minigame', 'game', 'games'],
-  description: 'Play minigames (RPS, guess, trivia, tictactoe, blackjack, roulette, slots, mines)',
+  description:
+    'Play minigames (RPS, guess, trivia, tictactoe, blackjack, roulette, slots, mines, LinkedIn or Interpol)',
   async execute(message, args) {
     const settings = settingsManager.get(message.guild.id);
     const prefix = settings.prefix;
@@ -1021,6 +1022,7 @@ module.exports = {
         'slot',
         'mines',
         'mine',
+        'linkpol',
       ].includes(sub)
     ) {
       const usage = new EmbedBuilder()
@@ -1035,7 +1037,8 @@ module.exports = {
           { name: '🃏 Blackjack', value: `${prefix}minigame blackjack (or bj)` },
           { name: '🎰 Roulette', value: `${prefix}minigame roulette (or roul)` },
           { name: '🎰 Slots', value: `${prefix}minigame slots (or slot)` },
-          { name: '💣 Mines', value: `${prefix}mines <bet|max|all> [mines 1-6]` }
+          { name: '💣 Mines', value: `${prefix}mines <bet|max|all> [mines 1-6]` },
+          { name: '💼🚔 LinkedIn or Interpol', value: `${prefix}minigame linkpol [rounds]` }
         );
 
       await message.reply({ embeds: [usage] });
@@ -1060,6 +1063,9 @@ module.exports = {
       await message.reply(
         `💣 Mines uses the dedicated command: \`${prefix}mines <bet|max|all> [mines 1-6]\``
       );
+    } else if (sub === 'linkpol') {
+      const linkpol = require('./linkpol');
+      await linkpol.execute(message, args.slice(1));
     }
   },
 };
