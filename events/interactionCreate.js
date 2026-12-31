@@ -19,11 +19,7 @@ const activityTracker = require('../utils/activityTracker');
 const verificationManager = require('../utils/verificationManager');
 const roleMenuManager = require('../utils/roleMenuManager');
 const { isDJ } = require('../utils/permissions');
-
-function isInteractionAckError(error) {
-  const code = error?.code ?? error?.rawError?.code;
-  return code === 10062 || code === 40060;
-}
+const { isInteractionAckError } = require('../utils/core/interactionErrors');
 
 async function safeInteractionErrorResponse(interaction, content) {
   try {

@@ -3,6 +3,7 @@ const fs = require('fs').promises;
 const path = require('path');
 const commandPermissionsManager = require('./commandPermissionsManager');
 const activityTracker = require('../stats/activityTracker');
+const { isInteractionAckError } = require('./interactionErrors');
 
 // Discord hard limit: 100 global chat-input commands per application.
 const GLOBAL_SLASH_COMMAND_LIMIT = 100;
@@ -176,6 +177,17 @@ class SlashCommandHandler {
 
       await command.execute(interaction);
     } catch (error) {
+      if (isInteractionAckError(error)) {
+        // The token was already dead when the command tried to answer: gateway lag,
+        // a blocked event loop, or a second bot instance on the same token (the
+        // other process answered first). No callback can succeed — log one line
+        // instead of a stack trace plus a doomed error reply.
+        console.warn(
+          `⚠️ ${interaction.commandName}: interaction expired before it could be answered (code ${error?.code ?? error?.rawError?.code}); skipped.`
+        );
+        return;
+      }
+
       console.error(`Error executing ${interaction.commandName}:`, error);
 
       const errorMessage = {
@@ -190,7 +202,9 @@ class SlashCommandHandler {
           await interaction.reply(errorMessage);
         }
       } catch (e) {
-        console.error('Failed to send error response:', e.message);
+        if (!isInteractionAckError(e)) {
+          console.error('Failed to send error response:', e.message);
+        }
       }
     }
   }

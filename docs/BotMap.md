@@ -333,19 +333,20 @@ ttt.js               Tic Tac Toe
 
 ### System Utilities
 
-| File                   | Purpose                        |
-| ---------------------- | ------------------------------ |
-| `autoUpdateManager.js` | GitHub self-update checks      |
-| `selfRestart.js`       | Detached restart after update  |
-| `instanceLock.js`      | Single-instance PID lock check |
-| `errorHandler.js`      | Error tracking & reporting     |
-| `logger.js`            | Custom logging system          |
-| `cooldownManager.js`   | Command cooldowns              |
-| `rateLimiter.js`       | Rate limiting                  |
-| `shutdownManager.js`   | Graceful shutdown              |
-| `autoBackup.js`        | Database backups               |
-| `updateNotifier.js`    | Update notifications           |
-| `devMode.js`           | Developer mode toggle          |
+| File                   | Purpose                               |
+| ---------------------- | ------------------------------------- |
+| `autoUpdateManager.js` | GitHub self-update checks             |
+| `selfRestart.js`       | Detached restart after update         |
+| `instanceLock.js`      | Single-instance PID lock check        |
+| `interactionErrors.js` | 10062/40060 expired-interaction check |
+| `errorHandler.js`      | Error tracking & reporting            |
+| `logger.js`            | Custom logging system                 |
+| `cooldownManager.js`   | Command cooldowns                     |
+| `rateLimiter.js`       | Rate limiting                         |
+| `shutdownManager.js`   | Graceful shutdown                     |
+| `autoBackup.js`        | Database backups                      |
+| `updateNotifier.js`    | Update notifications                  |
+| `devMode.js`           | Developer mode toggle                 |
 
 ### Additional Managers
 
