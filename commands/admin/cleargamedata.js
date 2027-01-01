@@ -15,7 +15,6 @@ module.exports = {
       }
 
       const user = message.mentions.users.first();
-      const guildId = message.guildId;
 
       if (user) {
         // Clear specific user's game data (stats are keyed globally by userId)
@@ -27,7 +26,9 @@ module.exports = {
           slots: { wins: 0, losses: 0 },
           coinflip: { wins: 0, losses: 0 },
           dice: { wins: 0, losses: 0 },
+          mines: { wins: 0, losses: 0 },
           ttt: { wins: 0, losses: 0, ties: 0 },
+          poker: { wins: 0, losses: 0, ties: 0 },
         });
         await gameStatsManager.save();
 
@@ -52,7 +53,9 @@ module.exports = {
             slots: { wins: 0, losses: 0 },
             coinflip: { wins: 0, losses: 0 },
             dice: { wins: 0, losses: 0 },
+            mines: { wins: 0, losses: 0 },
             ttt: { wins: 0, losses: 0, ties: 0 },
+            poker: { wins: 0, losses: 0, ties: 0 },
           });
           resetCount++;
         }
