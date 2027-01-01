@@ -29,15 +29,12 @@ module.exports = {
     if (!content) return message.reply('❌ Please provide a confession message.');
     if (content.length > 1000) return message.reply('❌ Confession must be under 1000 characters.');
 
-    // Delete the user's message to maintain anonymity
-    await message.delete().catch(() => {});
-
     const channel = await client.channels.fetch(confessChannelId).catch(() => null);
-    if (!channel) return;
+    if (!channel) {
+      return message.reply('❌ The confession channel could not be found.');
+    }
 
     const confessionNumber = (settings.confessionCount || 0) + 1;
-    settings.confessionCount = confessionNumber;
-    await settingsManager.save();
 
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -53,5 +50,10 @@ module.exports = {
       .setTimestamp();
 
     await channel.send({ embeds: [embed], components: [row] });
+
+    // Consume the number only after delivery, then delete the user's message for anonymity
+    settings.confessionCount = confessionNumber;
+    await settingsManager.save();
+    await message.delete().catch(() => {});
   },
 };

@@ -65,10 +65,8 @@ async function playDice(interaction, userGuess, bet) {
 
   if (won) {
     await economyManager.addMoney(interaction.guild.id, interaction.user.id, payout);
-    await gameStatsManager.recordDice(interaction.user.id, 'win');
-  } else {
-    await gameStatsManager.recordDice(interaction.user.id, 'loss');
   }
+  await gameStatsManager.recordDice(interaction.user.id, won);
 
   const resultEmbed = new EmbedBuilder()
     .setColor(won ? 0x57f287 : 0xed4245)

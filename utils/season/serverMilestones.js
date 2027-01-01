@@ -54,7 +54,7 @@ class ServerMilestones {
     }
   }
 
-  checkMilestones(guildId, memberCount) {
+  async checkMilestones(guildId, memberCount) {
     this.initializeGuild(guildId);
     const guild = this.data.milestones[guildId];
     const newMilestones = [];
@@ -68,6 +68,7 @@ class ServerMilestones {
     }
 
     guild.lastMemberCount = memberCount;
+    await this.save();
     return newMilestones;
   }
 

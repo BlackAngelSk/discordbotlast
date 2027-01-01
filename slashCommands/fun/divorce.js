@@ -18,7 +18,7 @@ module.exports = {
       const embed = new EmbedBuilder()
         .setColor(0x808080)
         .setTitle('💔 Divorce')
-        .setDescription(`${result.user1} and ${result.user2} are now divorced.`)
+        .setDescription(`${interaction.user} and <@${result.spouse}> are now divorced.`)
         .setTimestamp();
 
       await interaction.reply({ embeds: [embed] });

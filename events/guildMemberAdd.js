@@ -7,8 +7,6 @@ const seasonManager = require('../utils/seasonManager');
 const economyManager = require('../utils/economyManager');
 const gameStatsManager = require('../utils/gameStatsManager');
 const activityTracker = require('../utils/activityTracker');
-const fs = require('fs').promises;
-const path = require('path');
 
 function getRoleAssignabilityIssue(member, role) {
   if (!role) return 'Role not found';
@@ -303,16 +301,7 @@ module.exports = {
 
       // Send welcome card if enabled
       try {
-        const settingsPath = path.join(__dirname, '..', 'data', 'settings.json');
-        let settingsData = {};
-        try {
-          const data = await fs.readFile(settingsPath, 'utf8');
-          settingsData = JSON.parse(data);
-        } catch (error) {
-          settingsData = {};
-        }
-
-        const welcomeCardChannelId = settingsData[member.guild.id]?.welcomeCardChannel;
+        const welcomeCardChannelId = settingsManager.get(member.guild.id)?.welcomeCardChannel;
         if (welcomeCardChannelId) {
           const welcomeChannel = await client.channels
             .fetch(welcomeCardChannelId)

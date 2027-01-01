@@ -18,8 +18,8 @@ module.exports = {
       const guildId = message.guildId;
 
       if (user) {
-        // Clear specific user's game data
-        const key = `${guildId}_${user.id}`;
+        // Clear specific user's game data (stats are keyed globally by userId)
+        const key = user.id;
         gameStatsManager.stats.set(key, {
           blackjack: { wins: 0, losses: 0, ties: 0 },
           roulette: { wins: 0, losses: 0 },
@@ -39,12 +39,12 @@ module.exports = {
 
         return message.reply({ embeds: [embed] });
       }
-      // Clear all users' game data in guild
-      const guildPrefix = `${guildId}_`;
+      // Clear all users' game data for members of this guild
+      const memberIds = new Set(message.guild?.members?.cache?.keys?.() || []);
       let resetCount = 0;
 
-      for (const [key, stats] of gameStatsManager.stats.entries()) {
-        if (key.startsWith(guildPrefix)) {
+      for (const key of Array.from(gameStatsManager.stats.keys())) {
+        if (memberIds.has(String(key))) {
           gameStatsManager.stats.set(key, {
             blackjack: { wins: 0, losses: 0, ties: 0 },
             roulette: { wins: 0, losses: 0 },

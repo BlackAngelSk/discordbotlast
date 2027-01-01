@@ -33,6 +33,8 @@ module.exports = {
     const sessionKey = `${guildId}_${userId}`;
     let wagerRemoved = false;
     let bet = 0;
+    let sessionAcquired = false;
+    let gameStarted = false;
 
     try {
       if (activeMinesSessions.has(sessionKey)) {
@@ -70,6 +72,7 @@ module.exports = {
       }
 
       activeMinesSessions.add(sessionKey);
+      sessionAcquired = true;
 
       const removed = await economyManager.removeMoney(guildId, userId, bet);
       if (!removed) {
@@ -77,7 +80,8 @@ module.exports = {
       }
       wagerRemoved = true;
 
-      await playMinesWithBet(message, bet, mineCount);
+      await playMinesWithBet(message, bet, mineCount, sessionKey);
+      gameStarted = true;
     } catch (error) {
       console.error('Error in mines command:', error);
 
@@ -88,7 +92,9 @@ module.exports = {
 
       message.reply('❌ An error occurred while playing mines!');
     } finally {
-      activeMinesSessions.delete(sessionKey);
+      if (sessionAcquired && !gameStarted) {
+        activeMinesSessions.delete(sessionKey);
+      }
     }
   },
 };
@@ -216,7 +222,7 @@ function createEmbed(message, game, title, statusText) {
     .setFooter({ text: 'Reveal tiles and cash out before hitting a mine.' });
 }
 
-async function playMinesWithBet(message, bet, mineCount) {
+async function playMinesWithBet(message, bet, mineCount, sessionKey) {
   const game = {
     bet,
     mineCount,
@@ -246,6 +252,7 @@ async function playMinesWithBet(message, bet, mineCount) {
     const payout = Math.floor(game.bet * multiplier);
     game.finished = true;
     game.result = 'win';
+    activeMinesSessions.delete(sessionKey);
 
     await economyManager.addMoney(message.guild.id, message.author.id, payout);
     await gameStatsManager.recordMines(message.author.id, true);
@@ -266,6 +273,7 @@ async function playMinesWithBet(message, bet, mineCount) {
   const finalizeLoss = async (reasonText) => {
     game.finished = true;
     game.result = 'loss';
+    activeMinesSessions.delete(sessionKey);
 
     await gameStatsManager.recordMines(message.author.id, false);
 
@@ -364,6 +372,8 @@ async function playMinesWithBet(message, bet, mineCount) {
       }
     } catch (error) {
       console.error('Error finalizing mines game:', error);
+    } finally {
+      activeMinesSessions.delete(sessionKey);
     }
   });
 }

@@ -4,7 +4,8 @@ module.exports = {
   data: new SlashCommandBuilder().setName('ping').setDescription("Check the bot's latency"),
 
   async execute(interaction) {
-    const sent = await interaction.reply({ content: 'Pinging...', withResponse: true });
+    const response = await interaction.reply({ content: 'Pinging...', withResponse: true });
+    const sent = response?.resource?.message || response;
     const roundtrip = sent.createdTimestamp - interaction.createdTimestamp;
     const apiLatency = Math.round(interaction.client.ws.ping);
 

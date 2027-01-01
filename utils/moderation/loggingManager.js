@@ -88,50 +88,60 @@ async function sendLog(guildId, embed, client) {
 
 // Message delete log
 function logMessageDelete(message, client) {
+  const author = message.author;
   const embed = new EmbedBuilder()
     .setColor(0xed4245) // Red
     .setTitle('📤 Message Deleted')
     .setDescription(`A message was deleted in ${message.channel}`)
     .addFields(
-      { name: 'Author', value: `${message.author.tag} (${message.author.id})`, inline: true },
-      { name: 'Channel', value: `${message.channel.name}`, inline: true },
+      {
+        name: 'Author',
+        value: author ? `${author.tag} (${author.id})` : 'Unknown (message not cached)',
+        inline: true,
+      },
+      { name: 'Channel', value: `${message.channel?.name ?? 'unknown'}`, inline: true },
       {
         name: 'Content',
-        value: message.content.substring(0, 1024) || '*No content (embed/file)*',
+        value: (message.content || '').substring(0, 1024) || '*No content (embed/file)*',
         inline: false,
       }
     )
-    .setThumbnail(message.author.displayAvatarURL({ dynamic: true }))
     .setFooter({ text: `Message ID: ${message.id}` })
     .setTimestamp(message.createdTimestamp);
 
+  if (author?.displayAvatarURL) embed.setThumbnail(author.displayAvatarURL({ dynamic: true }));
   sendLog(message.guildId, embed, client);
 }
 
 // Message edit log
 function logMessageEdit(oldMessage, newMessage, client) {
+  const author = newMessage.author;
   const embed = new EmbedBuilder()
     .setColor(0xfaa61a) // Yellow/Orange
     .setTitle('✏️ Message Edited')
     .setDescription(`A message was edited in ${newMessage.channel}`)
     .addFields(
-      { name: 'Author', value: `${newMessage.author.tag} (${newMessage.author.id})`, inline: true },
-      { name: 'Channel', value: `${newMessage.channel.name}`, inline: true },
+      {
+        name: 'Author',
+        value: author ? `${author.tag} (${author.id})` : 'Unknown (message not cached)',
+        inline: true,
+      },
+      { name: 'Channel', value: `${newMessage.channel?.name ?? 'unknown'}`, inline: true },
       {
         name: 'Before',
-        value: oldMessage.content.substring(0, 512) || '*No content*',
+        value: (oldMessage.content || '').substring(0, 512) || '*No content*',
         inline: false,
       },
       {
         name: 'After',
-        value: newMessage.content.substring(0, 512) || '*No content*',
+        value: (newMessage.content || '').substring(0, 512) || '*No content*',
         inline: false,
       }
     )
-    .setThumbnail(newMessage.author.displayAvatarURL({ dynamic: true }))
     .setFooter({ text: `Message ID: ${newMessage.id}` })
     .setTimestamp();
 
+  if (author?.displayAvatarURL) embed.setThumbnail(author.displayAvatarURL({ dynamic: true }));
   sendLog(newMessage.guildId, embed, client);
 }
 

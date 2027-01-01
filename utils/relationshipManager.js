@@ -115,7 +115,8 @@ class RelationshipManager {
 
     const key = Object.keys(this.data.marriages).find(
       (k) =>
-        this.data.marriages[k].partner1 === userId || this.data.marriages[k].partner2 === userId
+        k.startsWith(`${guildId}_`) &&
+        (this.data.marriages[k].partner1 === userId || this.data.marriages[k].partner2 === userId)
     );
 
     if (key) {

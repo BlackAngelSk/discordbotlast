@@ -73,7 +73,7 @@ module.exports = {
         });
       }
 
-      const syncedMilestones = serverMilestones.checkMilestones(guildId, memberCount);
+      const syncedMilestones = await serverMilestones.checkMilestones(guildId, memberCount);
       await serverMilestones.save();
 
       if (syncedMilestones.length === 0) {
@@ -98,7 +98,7 @@ module.exports = {
     }
 
     // Always keep milestone state in sync with current member count.
-    serverMilestones.checkMilestones(guildId, memberCount);
+    await serverMilestones.checkMilestones(guildId, memberCount);
     await serverMilestones.save();
 
     if (subcommand === 'achieved') {

@@ -69,7 +69,7 @@ async function playDice(message, userGuess, bet) {
     await economyManager.addMoney(message.guild.id, message.author.id, payout);
   }
 
-  await gameStatsManager.recordSlots(message.author.id, won);
+  await gameStatsManager.recordDice(message.author.id, won);
 
   const resultEmbed = new EmbedBuilder()
     .setColor(won ? 0x57f287 : 0xed4245)

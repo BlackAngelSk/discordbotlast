@@ -46,7 +46,7 @@ module.exports = {
           try {
             const currentSeason = seasonManager.getCurrentSeason(guildId);
             if (currentSeason) {
-              const username = newState.member.user.username || `User${userId.slice(-4)}`;
+              const username = member.user.username || `User${userId.slice(-4)}`;
               console.log(
                 `🎤 [Season] Adding ${session.minutes} minutes to season: ${currentSeason}`
               );
@@ -59,7 +59,7 @@ module.exports = {
               );
               if (result.success) {
                 console.log(
-                  `✅ [Season] ${newState.member.user.tag} voice hours updated: ${result.voiceHours.toFixed(2)}h in ${currentSeason}`
+                  `✅ [Season] ${member.user.tag} voice hours updated: ${result.voiceHours.toFixed(2)}h in ${currentSeason}`
                 );
               }
             } else {
@@ -68,23 +68,25 @@ module.exports = {
           } catch (error) {
             console.error('❌ Error updating season voice hours:', error);
           }
-          console.log(`🎤 ${newState.member.user.tag} left voice after ${session.minutes} minutes`);
+          console.log(`🎤 ${member.user.tag} left voice after ${session.minutes} minutes`);
         }
       }
 
       // User switched channels
       if (oldState.channelId && newState.channelId && oldState.channelId !== newState.channelId) {
         const session = await voiceRewardsManager.leaveVoice(guildId, userId);
-        await voiceRewardsManager.joinVoice(guildId, userId, newState.channelId);
         const activitySession = await activityTracker.endVoiceSession(userId);
-        await activityTracker.startVoiceSession(guildId, userId, newState.channelId);
+        if (!newState.selfDeaf && !newState.selfMute) {
+          await voiceRewardsManager.joinVoice(guildId, userId, newState.channelId);
+          await activityTracker.startVoiceSession(guildId, userId, newState.channelId);
+        }
 
         // Update season with voice hours from the previous channel
         if (session && session.minutes > 0) {
           try {
             const currentSeason = seasonManager.getCurrentSeason(guildId);
             if (currentSeason) {
-              const username = newState.member.user.username || `User${userId.slice(-4)}`;
+              const username = member.user.username || `User${userId.slice(-4)}`;
               await seasonManager.addVoiceHours(
                 guildId,
                 currentSeason,
@@ -97,7 +99,7 @@ module.exports = {
             console.error('Error updating season voice hours on channel switch:', error);
           }
         }
-        console.log(`🎤 ${newState.member.user.tag} switched voice channels`);
+        console.log(`🎤 ${member.user.tag} switched voice channels`);
       }
 
       // User changed deaf/mute status
@@ -115,7 +117,7 @@ module.exports = {
             try {
               const currentSeason = seasonManager.getCurrentSeason(guildId);
               if (currentSeason) {
-                const username = newState.member.user.username || `User${userId.slice(-4)}`;
+                const username = member.user.username || `User${userId.slice(-4)}`;
                 await seasonManager.addVoiceHours(
                   guildId,
                   currentSeason,

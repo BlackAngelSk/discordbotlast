@@ -17,8 +17,14 @@ const rateLimitBuckets = new Map();
  */
 function rateLimiter({ windowMs = 60_000, maxRequests = 60 } = {}) {
   return (req, res, next) => {
-    // keyHash is what the manager exposes now; `key` keeps older callers/tests working.
-    const key = req.apiKeyData?.keyHash || req.apiKeyData?.key || req.ip;
+    // The limiter runs before authenticate(), so fall back to the presented key
+    // rather than collapsing every authenticated caller into one per-IP bucket.
+    const presentedKey =
+      typeof req.headers?.authorization === 'string' &&
+      req.headers.authorization.startsWith('Bearer ')
+        ? req.headers.authorization.slice(7).trim()
+        : req.query?.api_key || null;
+    const key = req.apiKeyData?.keyHash || req.apiKeyData?.key || presentedKey || req.ip;
     const now = Date.now();
     let bucket = rateLimitBuckets.get(key);
 
@@ -94,6 +100,22 @@ function requireScope(scope) {
 }
 
 /**
+ * Require at least one of the given scopes.
+ */
+function requireAnyScope(...scopes) {
+  return (req, res, next) => {
+    const allowed = scopes.some((scope) => apiKeys.hasScope(req.apiKeyData, scope));
+    if (!allowed) {
+      return res.status(403).json({
+        error: 'Insufficient permissions',
+        message: `This endpoint requires one of the following scopes: ${scopes.join(', ')}.`,
+      });
+    }
+    next();
+  };
+}
+
+/**
  * Require access to a specific guild (reads :guildId param).
  */
 function requireGuildAccess(req, res, next) {
@@ -142,6 +164,7 @@ module.exports = {
   rateLimiter,
   authenticate,
   requireScope,
+  requireAnyScope,
   requireGuildAccess,
   asyncHandler,
   errorHandler,

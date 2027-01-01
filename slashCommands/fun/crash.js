@@ -45,6 +45,8 @@ module.exports = {
     const bet = interaction.options.getInteger('bet');
 
     let betRemoved = false;
+    let sessionAcquired = false;
+    let gameStarted = false;
 
     try {
       if (activeCrashSessions.has(sessionKey)) {
@@ -63,6 +65,7 @@ module.exports = {
       }
 
       activeCrashSessions.add(sessionKey);
+      sessionAcquired = true;
 
       const removed = await economyManager.removeMoney(guildId, userId, bet);
       if (!removed) {
@@ -73,7 +76,8 @@ module.exports = {
       }
       betRemoved = true;
 
-      await playCrashWithBet(interaction, bet);
+      await playCrashWithBet(interaction, bet, sessionKey);
+      gameStarted = true;
     } catch (error) {
       console.error('Error in slash crash command:', error);
 
@@ -88,7 +92,9 @@ module.exports = {
         });
       }
     } finally {
-      activeCrashSessions.delete(sessionKey);
+      if (sessionAcquired && !gameStarted) {
+        activeCrashSessions.delete(sessionKey);
+      }
     }
   },
 };
@@ -142,7 +148,7 @@ function createEmbed(interaction, game, title, description) {
     .setFooter({ text: 'The multiplier grows automatically. Cash out before it crashes.' });
 }
 
-async function playCrashWithBet(interaction, bet) {
+async function playCrashWithBet(interaction, bet, sessionKey) {
   const game = {
     bet,
     multiplier: 1,
@@ -179,6 +185,7 @@ async function playCrashWithBet(interaction, bet) {
   const finalizeWin = async (reasonText) => {
     game.finished = true;
     game.result = 'win';
+    activeCrashSessions.delete(sessionKey);
     stopLoop();
 
     const payout = Math.floor(game.bet * game.multiplier);
@@ -197,6 +204,7 @@ async function playCrashWithBet(interaction, bet) {
   const finalizeCrash = async (reasonText) => {
     game.finished = true;
     game.result = 'loss';
+    activeCrashSessions.delete(sessionKey);
     stopLoop();
 
     const embed = createEmbed(
@@ -280,6 +288,8 @@ async function playCrashWithBet(interaction, bet) {
       );
     } catch (error) {
       console.error('Error finalizing slash crash game:', error);
+    } finally {
+      activeCrashSessions.delete(sessionKey);
     }
   });
 }

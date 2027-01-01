@@ -41,9 +41,6 @@ module.exports = {
 
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-      cfg.lastManualUpdate = now;
-      await seasonLeaderboardManager.save();
-
       const channelId = seasonLeaderboardManager.getLeaderboardChannel(interaction.guildId);
       if (!channelId) {
         return interaction.editReply({
@@ -77,6 +74,9 @@ module.exports = {
         });
       }
 
+      cfg.lastManualUpdate = now;
+      await seasonLeaderboardManager.save();
+
       await seasonManager.refreshSeasonStats(interaction.guildId, seasonName, (userId) => ({
         username: guild.members.cache.get(userId)?.user.username || 'Unknown User',
         balance: economyManager.getUserData(interaction.guildId, userId).balance,
@@ -94,30 +94,35 @@ module.exports = {
 
       const season = seasonManager.getSeason(interaction.guildId, seasonName);
       if (season && !season.isActive && !season.summaryPosted) {
-        const winners = seasonManager.getSeasonLeaderboard(
-          interaction.guildId,
-          seasonName,
-          'balance',
-          3
-        );
-        const payouts = cfg.payouts || [];
-        const rewardRoles = cfg.rewardRoles || [];
+        if (!season.payoutsApplied) {
+          const winners = seasonManager.getSeasonLeaderboard(
+            interaction.guildId,
+            seasonName,
+            'balance',
+            3
+          );
+          const payouts = cfg.payouts || [];
+          const rewardRoles = cfg.rewardRoles || [];
 
-        for (let i = 0; i < winners.length; i++) {
-          const winner = winners[i];
-          const payout = payouts[i] || 0;
-          if (payout > 0) {
-            await economyManager.addBalance(interaction.guildId, winner.userId, payout);
-          }
+          for (let i = 0; i < winners.length; i++) {
+            const winner = winners[i];
+            const payout = payouts[i] || 0;
+            if (payout > 0) {
+              await economyManager.addBalance(interaction.guildId, winner.userId, payout);
+            }
 
-          const roleId = rewardRoles[i];
-          if (roleId) {
-            const member = await guild.members.fetch(winner.userId).catch(() => null);
-            const role = guild.roles.cache.get(roleId);
-            if (member && role) {
-              await member.roles.add(role).catch(() => null);
+            const roleId = rewardRoles[i];
+            if (roleId) {
+              const member = await guild.members.fetch(winner.userId).catch(() => null);
+              const role = guild.roles.cache.get(roleId);
+              if (member && role) {
+                await member.roles.add(role).catch(() => null);
+              }
             }
           }
+
+          season.payoutsApplied = true;
+          await seasonManager.save();
         }
 
         const summaryEmbed = await seasonLeaderboardManager.generateSeasonSummaryEmbed(

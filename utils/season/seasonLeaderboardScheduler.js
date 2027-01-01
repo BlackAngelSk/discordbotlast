@@ -165,25 +165,32 @@ async function updateSeasonLeaderboards(client, { lazyLoadManager, devModeEnable
       try {
         const season = sm.getSeason(guildId, seasonName);
         if (season && !season.isActive && !season.summaryPosted) {
-          const winners = sm.getSeasonLeaderboard(guildId, seasonName, 'balance', 3);
-          const payouts = cfg.payouts || [];
-          const rewardRoles = cfg.rewardRoles || [];
+          if (!season.payoutsApplied) {
+            const winners = sm.getSeasonLeaderboard(guildId, seasonName, 'balance', 3);
+            const payouts = cfg.payouts || [];
+            const rewardRoles = cfg.rewardRoles || [];
 
-          for (let i = 0; i < winners.length; i++) {
-            const winner = winners[i];
-            const payout = payouts[i] || 0;
-            if (payout > 0) {
-              await em.addBalance(guildId, winner.userId, payout);
-            }
+            for (let i = 0; i < winners.length; i++) {
+              const winner = winners[i];
+              const payout = payouts[i] || 0;
+              if (payout > 0) {
+                await em.addBalance(guildId, winner.userId, payout);
+              }
 
-            const roleId = rewardRoles[i];
-            if (roleId) {
-              const member = await fetchMemberSafe(guild, winner.userId);
-              const role = guild.roles.cache.get(roleId);
-              if (member && role) {
-                await member.roles.add(role).catch(() => null);
+              const roleId = rewardRoles[i];
+              if (roleId) {
+                const member = await fetchMemberSafe(guild, winner.userId);
+                const role = guild.roles.cache.get(roleId);
+                if (member && role) {
+                  await member.roles.add(role).catch(() => null);
+                }
               }
             }
+
+            // Mark paid before posting the summary so a failed/skipped summary
+            // never pays the same winners a second time on the next pass.
+            season.payoutsApplied = true;
+            await sm.save();
           }
 
           const summaryEmbed = await slm.generateSeasonSummaryEmbed(guildId, sm, seasonName);

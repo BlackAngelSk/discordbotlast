@@ -1,4 +1,5 @@
 const { EmbedBuilder, PermissionFlagsBits } = require('discord.js');
+const moderationManager = require('../../utils/moderationManager');
 
 module.exports = {
   name: 'warn',
@@ -41,6 +42,8 @@ module.exports = {
       .setTimestamp();
 
     try {
+      await moderationManager.addWarning(message.guildId, member.id, message.author.id, reason);
+
       // Try to DM the user
       await member.send({ embeds: [warnEmbed] }).catch(() => {
         message.channel.send(`⚠️ Could not DM ${member.user.tag}. They may have DMs disabled.`);

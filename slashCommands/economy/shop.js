@@ -89,7 +89,15 @@ module.exports = {
       }
 
       const itemId = i.values[0];
-      const item = shopItems.find((it) => it.id === itemId);
+      const item =
+        shopItems.find((it) => String(it.id) === itemId) ??
+        (itemId.startsWith('item_') ? shopItems[Number(itemId.slice(5))] : undefined);
+      if (!item) {
+        return i.reply({
+          content: '❌ That item no longer exists.',
+          flags: MessageFlags.Ephemeral,
+        });
+      }
       const userBalance = economyManager.getUserData(interaction.guildId, i.user.id).balance;
 
       if (userBalance < item.price) {

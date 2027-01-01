@@ -446,9 +446,11 @@ class LiveAlertsManager {
       const isLive = !!stream;
 
       if (isLive && !entry.lastLive) {
-        entry.lastLive = true;
-        await this.save();
-        await this._postTwitchAlert(guildId, entry, stream);
+        const posted = await this._postTwitchAlert(guildId, entry, stream);
+        if (posted) {
+          entry.lastLive = true;
+          await this.save();
+        }
       } else if (!isLive && entry.lastLive) {
         entry.lastLive = false;
         await this.save();
@@ -459,13 +461,13 @@ class LiveAlertsManager {
   }
 
   async _postTwitchAlert(guildId, entry, stream) {
-    if (!this._client) return;
+    if (!this._client) return false;
     const channel = this._client.channels.cache.get(entry.channelId);
-    if (!channel) return;
+    if (!channel) return false;
 
     const twitchSendKey = this._buildTwitchSendKey(guildId, entry, stream);
     if (this._isDuplicateSend(this._recentTwitchSends, twitchSendKey, TWITCH_SEND_DEDUPE_TTL_MS)) {
-      return;
+      return true;
     }
 
     const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
@@ -508,13 +510,17 @@ class LiveAlertsManager {
     );
 
     const mention = entry.roleId ? `<@&${entry.roleId}> ` : '';
-    await channel
-      .send({
+    try {
+      await channel.send({
         content: `${mention}${liveEmoji} **${stream.user_name}** is now live!`,
         embeds: [embed],
         components: [buttons],
-      })
-      .catch(() => {});
+      });
+      return true;
+    } catch {
+      if (twitchSendKey) this._recentTwitchSends.delete(twitchSendKey);
+      return false;
+    }
   }
 
   // ── YouTube ───────────────────────────────────────────────────────────────
@@ -784,24 +790,26 @@ class LiveAlertsManager {
       }
 
       if (videoId === entry.lastVideoId) return;
-      entry.lastVideoId = videoId;
-      await this.save();
-      await this._postYouTubeAlert(guildId, entry, { videoId, title, thumb });
+      const posted = await this._postYouTubeAlert(guildId, entry, { videoId, title, thumb });
+      if (posted) {
+        entry.lastVideoId = videoId;
+        await this.save();
+      }
     } catch (err) {
       console.error(`YouTube check error (${entry.channelId}):`, err.message);
     }
   }
 
   async _postYouTubeAlert(guildId, entry, item) {
-    if (!this._client) return;
+    if (!this._client) return false;
     const channel = this._client.channels.cache.get(entry.discordChannelId);
-    if (!channel) return;
+    if (!channel) return false;
 
     const youtubeSendKey = this._buildYouTubeSendKey(guildId, entry, item);
     if (
       this._isDuplicateSend(this._recentYouTubeSends, youtubeSendKey, YOUTUBE_SEND_DEDUPE_TTL_MS)
     ) {
-      return;
+      return true;
     }
 
     const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
@@ -863,13 +871,17 @@ class LiveAlertsManager {
     );
 
     const mention = entry.roleId ? `<@&${entry.roleId}> ` : '';
-    await channel
-      .send({
+    try {
+      await channel.send({
         content: `${mention}▶️ **${channelTitle}** uploaded a new video!`,
         embeds: [embed],
         components: [buttons],
-      })
-      .catch(() => {});
+      });
+      return true;
+    } catch {
+      if (youtubeSendKey) this._recentYouTubeSends.delete(youtubeSendKey);
+      return false;
+    }
   }
 
   // ── Polling ───────────────────────────────────────────────────────────────

@@ -130,9 +130,17 @@ module.exports = {
   category: 'fun',
   async execute(message, args, client) {
     const userId = message.author.id;
+    const rawGuess = args[0]?.toLowerCase();
+
+    if (rawGuess === 'quit') {
+      if (!activeGames.has(userId)) return message.reply('❌ You have no active Wordle game.');
+      const game = activeGames.get(userId);
+      activeGames.delete(userId);
+      return message.reply(`🏳️ Game ended. The word was **${game.word.toUpperCase()}**.`);
+    }
 
     // Start new game
-    if (!args[0] || args[0].length !== 5) {
+    if (!rawGuess || rawGuess.length !== 5) {
       if (activeGames.has(userId)) {
         const game = activeGames.get(userId);
         const embed = new EmbedBuilder()
@@ -159,14 +167,7 @@ module.exports = {
       return message.reply({ embeds: [embed] });
     }
 
-    const guess = args[0].toLowerCase();
-
-    if (guess === 'quit') {
-      if (!activeGames.has(userId)) return message.reply('❌ You have no active Wordle game.');
-      const game = activeGames.get(userId);
-      activeGames.delete(userId);
-      return message.reply(`🏳️ Game ended. The word was **${game.word.toUpperCase()}**.`);
-    }
+    const guess = rawGuess;
 
     if (!activeGames.has(userId)) {
       return message.reply('❌ You have no active Wordle game. Start one with `!wordle`.');

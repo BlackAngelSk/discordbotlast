@@ -64,10 +64,8 @@ async function playCoinflip(interaction, userChoice, bet) {
 
   if (won) {
     await economyManager.addMoney(interaction.guild.id, interaction.user.id, payout);
-    await gameStatsManager.recordCoinflip(interaction.user.id, 'win');
-  } else {
-    await gameStatsManager.recordCoinflip(interaction.user.id, 'loss');
   }
+  await gameStatsManager.recordCoinflip(interaction.user.id, won);
 
   const resultEmbed = new EmbedBuilder()
     .setColor(won ? 0x57f287 : 0xed4245)

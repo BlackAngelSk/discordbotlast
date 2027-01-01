@@ -16,6 +16,7 @@ const countCommand = require('../commands/fun/count');
 
 // Track user message timestamps for spam detection
 const userMessageTimestamps = new Map();
+const xpCooldowns = new Map();
 
 // ── Anti-phishing / anti-invite helpers ──────────────────────────────────────
 const INVITE_REGEX = /discord(?:\.gg|app\.com\/invite|\.com\/invite)\/([a-zA-Z0-9-]+)/gi;
@@ -142,7 +143,7 @@ module.exports = {
     const isBotOwner = botOwnerId && message.author.id === botOwnerId;
 
     // Log bot owner activity (optional)
-    if ((isBotOwner && message.content.startsWith('!')) || message.content.startsWith('/')) {
+    if (isBotOwner && (message.content.startsWith('!') || message.content.startsWith('/'))) {
       console.log(`🔑 Bot Owner command: ${message.author.tag} - ${message.content}`);
     }
 
@@ -150,7 +151,7 @@ module.exports = {
     try {
       const afkData = await afkManager.removeAFK(message.guildId, message.author.id);
       if (afkData) {
-        const duration = afkManager.getAFKTime(message.guildId, message.author.id);
+        const duration = afkManager.formatDuration(Date.now() - afkData.timestamp);
         const reply = await message.reply(
           `👋 Welcome back! You were AFK for ${duration || 'a while'}.`
         );
@@ -173,7 +174,7 @@ module.exports = {
         }
 
         if (afkMentions.length > 0) {
-          const reply = await message.reply(afkMentions.join('\\n'));
+          const reply = await message.reply(afkMentions.join('\n'));
           setTimeout(() => reply.delete().catch(() => {}), 10000);
         }
       }
@@ -396,8 +397,9 @@ module.exports = {
       if (features.leveling !== false) {
         const xpCooldown = 60000; // 1 minute cooldown
         const lastXpKey = `${message.guildId}_${message.author.id}_lastXP`;
+        const lastXpAt = xpCooldowns.get(lastXpKey);
 
-        if (!global[lastXpKey] || Date.now() - global[lastXpKey] > xpCooldown) {
+        if (!lastXpAt || Date.now() - lastXpAt > xpCooldown) {
           // Apply channel XP multiplier + global XP event multiplier
           const channelMultiplier = levelRewardsManager.getXPMultiplier(
             message.guildId,
@@ -408,7 +410,13 @@ module.exports = {
           const xpGain = Math.floor(baseXP * channelMultiplier * eventMultiplier);
 
           // Set cooldown immediately so it persists even if notification fails below
-          global[lastXpKey] = Date.now();
+          xpCooldowns.set(lastXpKey, Date.now());
+          if (xpCooldowns.size > 5000) {
+            const cutoff = Date.now() - xpCooldown;
+            for (const [key, at] of xpCooldowns) {
+              if (at < cutoff) xpCooldowns.delete(key);
+            }
+          }
 
           const result = await economyManager.addXP(message.guildId, message.author.id, xpGain);
 
@@ -425,7 +433,7 @@ module.exports = {
                 const role = await message.guild.roles.fetch(roleReward);
                 if (role) {
                   await message.member.roles.add(role);
-                  roleRewardText = `\\n🎭 You earned the **${role.name}** role!`;
+                  roleRewardText = `\n🎭 You earned the **${role.name}** role!`;
 
                   // Remove lower level roles if not stacking
                   const settings = levelRewardsManager.getSettings(message.guildId);

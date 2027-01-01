@@ -60,8 +60,9 @@ module.exports = {
         // Split long responses
         if (response.length > 2000) {
           const chunks = response.match(/[\s\S]{1,2000}/g) || [];
-          for (const chunk of chunks) {
-            await interaction.channel.send(chunk);
+          await interaction.editReply({ content: chunks[0] });
+          for (const chunk of chunks.slice(1)) {
+            await interaction.followUp({ content: chunk });
           }
         } else {
           await interaction.editReply({

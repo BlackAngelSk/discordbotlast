@@ -94,12 +94,20 @@ class AutoBackup {
           const stat = fs.statSync(source);
 
           try {
+            let copied = false;
             if (stat.isDirectory()) {
               this.copyDir(source, dest);
-            } else if (file.endsWith('.json')) {
+              copied = true;
+            } else if (
+              file.endsWith('.json') ||
+              file.endsWith('.sqlite') ||
+              file.endsWith('.sqlite-wal') ||
+              file.endsWith('.sqlite-shm')
+            ) {
               fs.copyFileSync(source, dest);
+              copied = true;
             }
-            backupCount++;
+            if (copied) backupCount++;
           } catch (e) {
             console.error(`Failed to backup ${file}:`, e);
             errorCount++;

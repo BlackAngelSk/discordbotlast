@@ -1,6 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 
+const REMINDER_RETRY_DELAY_MS = 5 * 60 * 1000;
+
 class ReminderManager {
   constructor(client) {
     this.client = client;
@@ -91,6 +93,11 @@ class ReminderManager {
    * @param {object} reminder - Reminder object
    */
   async executeReminder(userId, reminder) {
+    const key = `${userId}_${reminder.id}`;
+    // The timer has fired (or this is an overdue reminder); drop its handle so
+    // a failed delivery never leaves a stale entry in activeTimers.
+    this.activeTimers.delete(key);
+
     try {
       const user = await this.client.users.fetch(userId);
 
@@ -127,10 +134,22 @@ class ReminderManager {
       }
 
       // Clear timer
-      const key = `${userId}_${reminder.id}`;
       this.activeTimers.delete(key);
     } catch (e) {
       console.error('Failed to execute reminder:', e);
+      const attempts = (reminder.deliveryAttempts || 0) + 1;
+      reminder.deliveryAttempts = attempts;
+      if (attempts < 3) {
+        // DM delivery failed (closed DMs / fetch error): retry later instead of
+        // leaving the reminder silently pending until the next restart.
+        const retryTimer = setTimeout(
+          () => this.executeReminder(userId, reminder),
+          REMINDER_RETRY_DELAY_MS
+        );
+        if (typeof retryTimer.unref === 'function') retryTimer.unref();
+        this.activeTimers.set(key, retryTimer);
+        this.saveReminders();
+      }
     }
   }
 

@@ -25,6 +25,7 @@ const {
   rateLimiter,
   authenticate,
   requireScope,
+  requireAnyScope,
   requireGuildAccess,
   asyncHandler,
   errorHandler,
@@ -199,6 +200,7 @@ function registerPublicApiRoutes(app, client) {
   router.get(
     '/guilds/:guildId',
     authenticate,
+    requireScope('read'),
     requireGuildAccess,
     asyncHandler(async (req, res) => {
       const { guildId } = req.params;
@@ -229,67 +231,86 @@ function registerPublicApiRoutes(app, client) {
   );
 
   // Settings
-  router.get('/guilds/:guildId/settings', authenticate, requireGuildAccess, (req, res) => {
-    const { guildId } = req.params;
-    const guild = client?.guilds?.cache?.get(guildId);
-    if (!guild) return res.status(404).json({ error: 'Guild not found' });
+  router.get(
+    '/guilds/:guildId/settings',
+    authenticate,
+    requireScope('read'),
+    requireGuildAccess,
+    (req, res) => {
+      const { guildId } = req.params;
+      const guild = client?.guilds?.cache?.get(guildId);
+      if (!guild) return res.status(404).json({ error: 'Guild not found' });
 
-    const settingsManager = require('../utils/settingsManager');
-    const settings = settingsManager.get(guildId);
-    res.json({ guildId, settings });
-  });
+      const settingsManager = require('../utils/settingsManager');
+      const settings = settingsManager.get(guildId);
+      res.json({ guildId, settings });
+    }
+  );
 
   // Economy summary
-  router.get('/guilds/:guildId/economy', authenticate, requireGuildAccess, (req, res) => {
-    const { guildId } = req.params;
-    const guild = client?.guilds?.cache?.get(guildId);
-    if (!guild) return res.status(404).json({ error: 'Guild not found' });
+  router.get(
+    '/guilds/:guildId/economy',
+    authenticate,
+    requireScope('read'),
+    requireGuildAccess,
+    (req, res) => {
+      const { guildId } = req.params;
+      const guild = client?.guilds?.cache?.get(guildId);
+      if (!guild) return res.status(404).json({ error: 'Guild not found' });
 
-    const economyManager = require('../utils/economyManager');
-    const allData = economyManager.data || {};
-    let totalBalance = 0;
-    let totalUsers = 0;
-    let totalXp = 0;
+      const economyManager = require('../utils/economyManager');
+      const users = economyManager.data?.users || {};
+      let totalBalance = 0;
+      let totalUsers = 0;
+      let totalXp = 0;
 
-    for (const [key, userData] of Object.entries(allData)) {
-      if (typeof userData === 'object' && userData !== null) {
-        // Check if this user is in this guild
-        const guilds = userData.guilds || [];
-        if (guilds.includes(guildId) || key.includes(guildId)) {
-          totalBalance += Number(userData.balance) || 0;
-          totalXp += Number(userData.xp) || 0;
-          totalUsers++;
+      for (const [key, userData] of Object.entries(users)) {
+        if (typeof userData === 'object' && userData !== null) {
+          // Check if this user is in this guild
+          const guilds = Array.isArray(userData.guilds) ? userData.guilds.map(String) : [];
+          if (guilds.includes(String(guildId)) || key.includes(String(guildId))) {
+            totalBalance += Number(userData.balance) || 0;
+            totalXp += Number(userData.xp) || 0;
+            totalUsers++;
+          }
         }
       }
-    }
 
-    res.json({
-      guildId,
-      totalUsers,
-      totalBalance,
-      totalXp,
-      averageBalance: totalUsers > 0 ? Math.round(totalBalance / totalUsers) : 0,
-    });
-  });
+      res.json({
+        guildId,
+        totalUsers,
+        totalBalance,
+        totalXp,
+        averageBalance: totalUsers > 0 ? Math.round(totalBalance / totalUsers) : 0,
+      });
+    }
+  );
 
   // Leaderboard
-  router.get('/guilds/:guildId/leaderboard', authenticate, requireGuildAccess, (req, res) => {
-    const { guildId } = req.params;
-    const guild = client?.guilds?.cache?.get(guildId);
-    if (!guild) return res.status(404).json({ error: 'Guild not found' });
+  router.get(
+    '/guilds/:guildId/leaderboard',
+    authenticate,
+    requireScope('read'),
+    requireGuildAccess,
+    (req, res) => {
+      const { guildId } = req.params;
+      const guild = client?.guilds?.cache?.get(guildId);
+      if (!guild) return res.status(404).json({ error: 'Guild not found' });
 
-    const economyManager = require('../utils/economyManager');
-    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit) || 10));
-    const type = req.query.type === 'level' ? 'level' : 'balance';
+      const economyManager = require('../utils/economyManager');
+      const limit = Math.min(50, Math.max(1, parseInt(req.query.limit) || 10));
+      const type = req.query.type === 'level' ? 'level' : 'balance';
 
-    const leaderboard = economyManager.getLeaderboard(guildId, type, limit);
-    res.json({ guildId, type, leaderboard });
-  });
+      const leaderboard = economyManager.getLeaderboard(guildId, type, limit);
+      res.json({ guildId, type, leaderboard });
+    }
+  );
 
   // Moderation warnings
   router.get(
     '/guilds/:guildId/moderation/warnings',
     authenticate,
+    requireAnyScope('read', 'moderation'),
     requireGuildAccess,
     (req, res) => {
       const { guildId } = req.params;
@@ -317,70 +338,94 @@ function registerPublicApiRoutes(app, client) {
   );
 
   // Custom commands
-  router.get('/guilds/:guildId/commands', authenticate, requireGuildAccess, (req, res) => {
-    const { guildId } = req.params;
-    const guild = client?.guilds?.cache?.get(guildId);
-    if (!guild) return res.status(404).json({ error: 'Guild not found' });
+  router.get(
+    '/guilds/:guildId/commands',
+    authenticate,
+    requireScope('read'),
+    requireGuildAccess,
+    (req, res) => {
+      const { guildId } = req.params;
+      const guild = client?.guilds?.cache?.get(guildId);
+      if (!guild) return res.status(404).json({ error: 'Guild not found' });
 
-    const customCommandManager = require('../utils/customCommandManager');
-    const commands = customCommandManager.getCommands(guildId);
-    const commandList = Object.entries(commands).map(([name, data]) => ({
-      name,
-      response:
-        typeof data.response === 'string'
-          ? data.response.slice(0, 100) + (data.response.length > 100 ? '...' : '')
-          : '[embed]',
-      type: typeof data.response === 'string' ? 'text' : 'embed',
-    }));
+      const customCommandManager = require('../utils/customCommandManager');
+      const commands = customCommandManager.getCommands(guildId);
+      const commandList = Object.entries(commands).map(([name, data]) => ({
+        name,
+        response:
+          typeof data.response === 'string'
+            ? data.response.slice(0, 100) + (data.response.length > 100 ? '...' : '')
+            : '[embed]',
+        type: typeof data.response === 'string' ? 'text' : 'embed',
+      }));
 
-    res.json({ guildId, commands: commandList, total: commandList.length });
-  });
+      res.json({ guildId, commands: commandList, total: commandList.length });
+    }
+  );
 
   // Suggestions
-  router.get('/guilds/:guildId/suggestions', authenticate, requireGuildAccess, (req, res) => {
-    const { guildId } = req.params;
-    const guild = client?.guilds?.cache?.get(guildId);
-    if (!guild) return res.status(404).json({ error: 'Guild not found' });
+  router.get(
+    '/guilds/:guildId/suggestions',
+    authenticate,
+    requireScope('read'),
+    requireGuildAccess,
+    (req, res) => {
+      const { guildId } = req.params;
+      const guild = client?.guilds?.cache?.get(guildId);
+      if (!guild) return res.status(404).json({ error: 'Guild not found' });
 
-    const suggestionManager = require('../utils/suggestionManager');
-    const allSuggestions = suggestionManager.getGuildSuggestions(guildId);
-    const { status } = req.query;
+      const suggestionManager = require('../utils/suggestionManager');
+      const allSuggestions = suggestionManager.getGuildSuggestions(guildId);
+      const { status } = req.query;
 
-    let suggestions = allSuggestions;
-    if (status) {
-      suggestions = suggestions.filter((s) => s.status === status);
+      let suggestions = allSuggestions;
+      if (status) {
+        suggestions = suggestions.filter((s) => s.status === status);
+      }
+
+      res.json({ guildId, suggestions, total: suggestions.length });
     }
-
-    res.json({ guildId, suggestions, total: suggestions.length });
-  });
+  );
 
   // Pet info
-  router.get('/guilds/:guildId/pets/:userId', authenticate, requireGuildAccess, (req, res) => {
-    const { guildId, userId } = req.params;
-    const guild = client?.guilds?.cache?.get(guildId);
-    if (!guild) return res.status(404).json({ error: 'Guild not found' });
+  router.get(
+    '/guilds/:guildId/pets/:userId',
+    authenticate,
+    requireScope('read'),
+    requireGuildAccess,
+    (req, res) => {
+      const { guildId, userId } = req.params;
+      const guild = client?.guilds?.cache?.get(guildId);
+      if (!guild) return res.status(404).json({ error: 'Guild not found' });
 
-    const petManager = require('../utils/petManager');
-    const pet = petManager.getPet(userId, guildId);
+      const petManager = require('../utils/petManager');
+      const pet = petManager.getPet(guildId, userId);
 
-    if (!pet) {
-      return res.json({ guildId, userId, pet: null });
+      if (!pet) {
+        return res.json({ guildId, userId, pet: null });
+      }
+
+      res.json({ guildId, userId, pet });
     }
-
-    res.json({ guildId, userId, pet });
-  });
+  );
 
   // AFK check
-  router.get('/guilds/:guildId/afk/:userId', authenticate, requireGuildAccess, (req, res) => {
-    const { guildId, userId } = req.params;
-    const guild = client?.guilds?.cache?.get(guildId);
-    if (!guild) return res.status(404).json({ error: 'Guild not found' });
+  router.get(
+    '/guilds/:guildId/afk/:userId',
+    authenticate,
+    requireScope('read'),
+    requireGuildAccess,
+    (req, res) => {
+      const { guildId, userId } = req.params;
+      const guild = client?.guilds?.cache?.get(guildId);
+      if (!guild) return res.status(404).json({ error: 'Guild not found' });
 
-    const afkManager = require('../utils/afkManager');
-    const afkData = afkManager.isAFK(userId, guildId);
+      const afkManager = require('../utils/afkManager');
+      const afkData = afkManager.isAFK(guildId, userId);
 
-    res.json({ guildId, userId, afk: afkData });
-  });
+      res.json({ guildId, userId, afk: afkData });
+    }
+  );
 
   // ── Error Reporting endpoints (admin scope) ────────────────────────────
   router.get('/errors', authenticate, requireScope('admin'), (req, res) => {

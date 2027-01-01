@@ -87,11 +87,13 @@ class CooldownManager {
    * @param {string} userId - The user ID
    */
   resetUserCooldowns(userId) {
+    const prefix = `${userId}_`;
     for (const [key] of this.cooldowns) {
-      if (key.startsWith(userId)) {
+      if (key.startsWith(prefix)) {
         this.cooldowns.delete(key);
       }
     }
+    this.globalCooldowns.delete(userId);
   }
 
   /**

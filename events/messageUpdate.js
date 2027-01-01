@@ -8,10 +8,17 @@ module.exports = {
       // Ignore DMs
       if (!newMessage.guild) return;
 
-      // Ignore if content is the same (embeds updating, etc)
-      if (oldMessage.content === newMessage.content) return;
+      const before = oldMessage.partial
+        ? await oldMessage.fetch().catch(() => oldMessage)
+        : oldMessage;
+      const after = newMessage.partial
+        ? await newMessage.fetch().catch(() => newMessage)
+        : newMessage;
 
-      loggingManager.logMessageEdit(oldMessage, newMessage, client);
+      // Ignore if content is the same (embeds updating, etc)
+      if (before.content === after.content) return;
+
+      loggingManager.logMessageEdit(before, after, client);
     } catch (error) {
       console.error('Error in messageUpdate event:', error);
     }

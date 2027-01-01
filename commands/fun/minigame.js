@@ -229,7 +229,6 @@ async function playGuessNumber(message) {
   const collector = message.channel.createMessageCollector({
     filter: (msg) => msg.author.id === message.author.id,
     time: 60_000,
-    max: maxAttempts,
   });
 
   collector.on('collect', (msg) => {
@@ -331,7 +330,7 @@ async function playTicTacToe(message) {
     const emojis = { X: '❌', O: '⭕', ' ': '⬜' };
     return board
       .map((cell, i) => {
-        if (i % 3 === 0 && i !== 0) return '\n';
+        if (i % 3 === 0 && i !== 0) return `\n${emojis[cell]}`;
         return emojis[cell];
       })
       .join('');

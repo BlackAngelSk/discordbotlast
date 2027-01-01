@@ -786,6 +786,51 @@ module.exports = {
       return;
     }
 
+    // Handle custom role shop buttons (deprecated - using select menus now)
+    // Keeping for backward compatibility
+    if (interaction.customId.startsWith('buyrole_')) {
+      try {
+        await interaction.deferReply({ flags: 64 });
+
+        const itemId = interaction.customId.replace('buyrole_', '');
+        const guildId = interaction.guildId;
+        const userId = interaction.user.id;
+
+        const result = await customRoleShop.buyCustomRole(
+          guildId,
+          userId,
+          itemId,
+          interaction.guild,
+          economyManager
+        );
+
+        if (result.success) {
+          const embed = new EmbedBuilder()
+            .setColor(0x00ff00)
+            .setTitle('✅ Purchase Successful!')
+            .setDescription(result.message)
+            .setThumbnail(interaction.user.displayAvatarURL());
+
+          return await interaction.editReply({ embeds: [embed] });
+        }
+        const embed = new EmbedBuilder()
+          .setColor(0xff0000)
+          .setTitle('❌ Purchase Failed')
+          .setDescription(result.message);
+
+        return await interaction.editReply({ embeds: [embed] });
+      } catch (error) {
+        console.error('Error handling custom role purchase:', error);
+        if (!interaction.replied) {
+          await interaction.reply({
+            content: '❌ An error occurred while processing your purchase.',
+            flags: 64,
+          });
+        }
+      }
+      return;
+    }
+
     // Music controls
     if (!interaction.customId.startsWith('music_')) return;
 
@@ -886,50 +931,6 @@ module.exports = {
       console.error('Error handling music button:', error);
       if (!interaction.replied) {
         await interaction.reply({ content: '❌ Failed to handle that control.', flags: 64 });
-      }
-    }
-
-    // Handle custom role shop buttons (deprecated - using select menus now)
-    // Keeping for backward compatibility
-    if (interaction.customId.startsWith('buyrole_')) {
-      try {
-        await interaction.deferReply({ flags: 64 });
-
-        const itemId = interaction.customId.replace('buyrole_', '');
-        const guildId = interaction.guildId;
-        const userId = interaction.user.id;
-
-        const result = await customRoleShop.buyCustomRole(
-          guildId,
-          userId,
-          itemId,
-          interaction.guild,
-          economyManager
-        );
-
-        if (result.success) {
-          const embed = new EmbedBuilder()
-            .setColor(0x00ff00)
-            .setTitle('✅ Purchase Successful!')
-            .setDescription(result.message)
-            .setThumbnail(interaction.user.displayAvatarURL());
-
-          return await interaction.editReply({ embeds: [embed] });
-        }
-        const embed = new EmbedBuilder()
-          .setColor(0xff0000)
-          .setTitle('❌ Purchase Failed')
-          .setDescription(result.message);
-
-        return await interaction.editReply({ embeds: [embed] });
-      } catch (error) {
-        console.error('Error handling custom role purchase:', error);
-        if (!interaction.replied) {
-          await interaction.reply({
-            content: '❌ An error occurred while processing your purchase.',
-            flags: 64,
-          });
-        }
       }
     }
   },

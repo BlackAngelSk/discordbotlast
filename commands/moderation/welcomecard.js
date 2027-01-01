@@ -5,8 +5,7 @@ const {
   ButtonStyle,
   ChannelType,
 } = require('discord.js');
-const fs = require('fs').promises;
-const path = require('path');
+const settingsManager = require('../../utils/settingsManager');
 
 module.exports = {
   name: 'welcomecard',
@@ -27,32 +26,6 @@ module.exports = {
         return message.reply(
           '❌ Usage: `!welcomecard enable <#channel>` or `!welcomecard disable`'
         );
-      }
-
-      const settingsPath = path.join(__dirname, '..', '..', 'data', 'settings.json');
-
-      let settings = {};
-      try {
-        const data = await fs.readFile(settingsPath, 'utf8');
-        settings = JSON.parse(data);
-      } catch (error) {
-        // File doesn't exist, create empty settings
-        if (error.code === 'ENOENT') {
-          settings = {};
-          // Create data directory if it doesn't exist
-          const dataDir = path.join(__dirname, '..', '..', 'data');
-          try {
-            await fs.mkdir(dataDir, { recursive: true });
-          } catch (mkdirError) {
-            console.error('Error creating data directory:', mkdirError);
-          }
-        } else {
-          throw error;
-        }
-      }
-
-      if (!settings[message.guild.id]) {
-        settings[message.guild.id] = {};
       }
 
       if (action === 'enable') {
@@ -87,8 +60,7 @@ module.exports = {
           );
         }
 
-        settings[message.guild.id].welcomeCardChannel = channel.id;
-        await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2));
+        await settingsManager.set(message.guild.id, 'welcomeCardChannel', channel.id);
 
         const embed = new EmbedBuilder()
           .setColor(0x57f287)
@@ -99,8 +71,7 @@ module.exports = {
       }
 
       if (action === 'disable') {
-        delete settings[message.guild.id].welcomeCardChannel;
-        await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2));
+        await settingsManager.set(message.guild.id, 'welcomeCardChannel', null);
 
         const embed = new EmbedBuilder()
           .setColor(0xed4245)

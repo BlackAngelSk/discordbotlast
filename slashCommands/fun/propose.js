@@ -45,6 +45,10 @@ module.exports = {
             flags: MessageFlags.Ephemeral,
           });
         }
+        return interaction.reply({
+          content: '❌ Could not create that proposal.',
+          flags: MessageFlags.Ephemeral,
+        });
       }
 
       const embed = new EmbedBuilder()
@@ -60,7 +64,8 @@ module.exports = {
         .setFooter({ text: 'React quickly to respond to this proposal!' })
         .setTimestamp();
 
-      const sentMessage = await interaction.reply({ embeds: [embed], withResponse: true });
+      const response = await interaction.reply({ embeds: [embed], withResponse: true });
+      const sentMessage = response?.resource?.message || response;
       await sentMessage.react('✅');
       await sentMessage.react('❌');
     } catch (error) {

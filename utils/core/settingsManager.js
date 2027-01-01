@@ -42,6 +42,14 @@ class SettingsManager {
       ...DEFAULT_SETTINGS.serverProfile,
       ...(settings.serverProfile || {}),
     };
+    // Keep a legacy single `prefix` when the record predates `prefixes`.
+    if (
+      !Array.isArray(settings.prefixes) &&
+      typeof settings.prefix === 'string' &&
+      settings.prefix.trim()
+    ) {
+      normalized.prefixes = [settings.prefix.trim()];
+    }
 
     if (!Array.isArray(normalized.prefixes) || normalized.prefixes.length === 0) {
       normalized.prefixes = [normalized.prefix || DEFAULT_SETTINGS.prefixes[0]];

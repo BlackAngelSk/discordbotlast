@@ -8,7 +8,8 @@ module.exports = {
       // Ignore DMs
       if (!message.guild) return;
 
-      loggingManager.logMessageDelete(message, client);
+      const target = message.partial ? await message.fetch().catch(() => message) : message;
+      loggingManager.logMessageDelete(target, client);
     } catch (error) {
       console.error('Error in messageDelete event:', error);
     }

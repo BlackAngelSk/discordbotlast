@@ -325,7 +325,7 @@ module.exports = {
           name: w.coinId,
           symbol: w.coinId.toUpperCase(),
         };
-        return `**${i + 1}.** ${coin.name} (${coin.symbol.toUpperCase()}) → <#${w.channel.id || w.channelId}> ${w.threshold ? `| >${w.threshold}%` : ''}`;
+        return `**${i + 1}.** ${coin.name} (${coin.symbol.toUpperCase()}) → <#${w.channelId || w.channel?.id}> ${w.threshold ? `| >${w.threshold}%` : ''}`;
       })
       .join('\n');
 

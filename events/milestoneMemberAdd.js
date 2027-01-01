@@ -9,7 +9,7 @@ module.exports = {
       const memberCount = member.guild.memberCount;
 
       // Check for milestones when member joins
-      const newMilestones = serverMilestones.checkMilestones(guildId, memberCount);
+      const newMilestones = await serverMilestones.checkMilestones(guildId, memberCount);
 
       if (newMilestones.length > 0) {
         // Find announcement channel or system channel

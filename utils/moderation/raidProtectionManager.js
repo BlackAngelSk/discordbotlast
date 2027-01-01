@@ -140,12 +140,19 @@ class RaidProtectionManager {
 
   cleanupJoinLog() {
     const now = Date.now();
-    const maxAge = 60000; // Keep logs for 1 minute
+    let changed = false;
 
     for (const guildId in this.data.joinLog) {
-      this.data.joinLog[guildId] = this.data.joinLog[guildId].filter(
-        (log) => now - log.timestamp < maxAge
-      );
+      const timeWindowSeconds = Number(this.data.settings?.[guildId]?.timeWindow) || 60;
+      const maxAge = Math.max(60000, timeWindowSeconds * 1000);
+      const before = this.data.joinLog[guildId];
+      const after = before.filter((log) => now - log.timestamp < maxAge);
+      if (after.length !== before.length) changed = true;
+      this.data.joinLog[guildId] = after;
+    }
+
+    if (changed) {
+      Promise.resolve(this.save()).catch(() => {});
     }
   }
 

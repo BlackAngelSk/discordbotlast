@@ -630,7 +630,7 @@ class SeasonManager {
           stats.channelsActivity && typeof stats.channelsActivity === 'object'
             ? { ...stats.channelsActivity }
             : existingChannelsActivity;
-        if (stats.username) {
+        if (stats.username && stats.username !== 'Unknown User') {
           season.leaderboard[userId].username = stats.username;
         }
         season.leaderboard[userId].lastUpdated = Date.now();
@@ -805,14 +805,10 @@ class SeasonManager {
             const result = await this.createSeason(guildId, currentSeasonName, botUserId);
             if (result.success) {
               // Auto-enroll all members
-              const members = await guild.members.fetch().catch(() => []);
-              if (members.length > 0) {
-                await this.autoEnrollAllMembers(
-                  guildId,
-                  currentSeasonName,
-                  Array.from(members.values()),
-                  () => ({})
-                );
+              const members = await guild.members.fetch().catch(() => new Map());
+              const memberList = Array.from(members.values());
+              if (memberList.length > 0) {
+                await this.autoEnrollAllMembers(guildId, currentSeasonName, memberList, () => ({}));
               }
               createdCount++;
               console.log(

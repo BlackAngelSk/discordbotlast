@@ -35,6 +35,7 @@ module.exports = {
         } else if (proposal.reason === 'proposalExists') {
           return message.reply('❌ There is already a pending proposal between you two!');
         }
+        return message.reply('❌ Could not create that proposal.');
       }
 
       const embed = new EmbedBuilder()

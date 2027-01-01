@@ -18,19 +18,18 @@ module.exports = {
 
       const guildId = message.guildId;
 
-      // Get economy stats
+      // Get economy stats (users are keyed globally by userId, membership via guilds[])
       const guildPrefix = `${guildId}_`;
-      const economyUsers = Object.keys(economyManager.data.users).filter((key) =>
-        key.startsWith(guildPrefix)
-      ).length;
+      const memberEntries = Object.entries(economyManager.data.users || {}).filter(([key, data]) =>
+        Array.isArray(data?.guilds)
+          ? key.startsWith(guildPrefix) || data.guilds.map(String).includes(String(guildId))
+          : key.startsWith(guildPrefix)
+      );
+      const economyUsers = memberEntries.length;
 
-      const totalCoins = Object.entries(economyManager.data.users)
-        .filter(([key]) => key.startsWith(guildPrefix))
-        .reduce((sum, [, data]) => sum + (data.balance || 0), 0);
+      const totalCoins = memberEntries.reduce((sum, [, data]) => sum + (data.balance || 0), 0);
 
-      const totalXP = Object.entries(economyManager.data.users)
-        .filter(([key]) => key.startsWith(guildPrefix))
-        .reduce((sum, [, data]) => sum + (data.xp || 0), 0);
+      const totalXP = memberEntries.reduce((sum, [, data]) => sum + (data.xp || 0), 0);
 
       // Get member stats
       const totalMembers = message.guild.memberCount;

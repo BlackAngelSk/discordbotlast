@@ -46,6 +46,8 @@ module.exports = {
     const sessionKey = `${guildId}_${userId}`;
 
     let betRemoved = false;
+    let sessionAcquired = false;
+    let gameStarted = false;
     const bet = interaction.options.getInteger('bet');
     const mineCount = interaction.options.getInteger('mines') ?? 3;
 
@@ -66,6 +68,7 @@ module.exports = {
       }
 
       activeMinesSessions.add(sessionKey);
+      sessionAcquired = true;
 
       const removed = await economyManager.removeMoney(guildId, userId, bet);
       if (!removed) {
@@ -76,7 +79,8 @@ module.exports = {
       }
       betRemoved = true;
 
-      await playMinesWithBet(interaction, bet, mineCount);
+      await playMinesWithBet(interaction, bet, mineCount, sessionKey);
+      gameStarted = true;
     } catch (error) {
       console.error('Error in slash mines command:', error);
 
@@ -91,7 +95,9 @@ module.exports = {
         });
       }
     } finally {
-      activeMinesSessions.delete(sessionKey);
+      if (sessionAcquired && !gameStarted) {
+        activeMinesSessions.delete(sessionKey);
+      }
     }
   },
 };
@@ -201,7 +207,7 @@ function createEmbed(interaction, game, title, statusText) {
     .setFooter({ text: 'Reveal tiles and cash out before hitting a mine.' });
 }
 
-async function playMinesWithBet(interaction, bet, mineCount) {
+async function playMinesWithBet(interaction, bet, mineCount, sessionKey) {
   const game = {
     bet,
     mineCount,
@@ -232,6 +238,7 @@ async function playMinesWithBet(interaction, bet, mineCount) {
     const payout = Math.floor(game.bet * multiplier);
     game.finished = true;
     game.result = 'win';
+    activeMinesSessions.delete(sessionKey);
 
     await economyManager.addMoney(interaction.guild.id, interaction.user.id, payout);
     await gameStatsManager.recordMines(interaction.user.id, true);
@@ -252,6 +259,7 @@ async function playMinesWithBet(interaction, bet, mineCount) {
   const finalizeLoss = async (reasonText) => {
     game.finished = true;
     game.result = 'loss';
+    activeMinesSessions.delete(sessionKey);
 
     await gameStatsManager.recordMines(interaction.user.id, false);
 
@@ -350,6 +358,8 @@ async function playMinesWithBet(interaction, bet, mineCount) {
       }
     } catch (error) {
       console.error('Error finalizing slash mines game:', error);
+    } finally {
+      activeMinesSessions.delete(sessionKey);
     }
   });
 }

@@ -23,8 +23,7 @@ module.exports = {
 
       const settings = settingsManager.get(message.guildId) || {};
       const oldLanguage = settings.language || 'en';
-      settings.language = language;
-      settingsManager.set(message.guildId, settings);
+      await settingsManager.set(message.guildId, 'language', language);
 
       const languageNames = {
         en: '🇬🇧 English',

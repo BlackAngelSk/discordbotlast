@@ -132,8 +132,15 @@ module.exports = {
         const role2 = interaction.options.getRole('role2');
         const role3 = interaction.options.getRole('role3');
 
-        const payouts = [payout1, payout2, payout3].filter((v) => typeof v === 'number');
-        const rewardRoles = [role1?.id, role2?.id, role3?.id].filter(Boolean);
+        const payoutInputs = [payout1, payout2, payout3];
+        const payouts = payoutInputs.some((v) => typeof v === 'number')
+          ? payoutInputs.map((v) => (typeof v === 'number' ? v : 0))
+          : [];
+        const roleInputs = [role1?.id ?? null, role2?.id ?? null, role3?.id ?? null];
+        const rewardRoles = roleInputs.some(Boolean) ? roleInputs : [];
+        while (rewardRoles.length > 0 && rewardRoles[rewardRoles.length - 1] === null) {
+          rewardRoles.pop();
+        }
 
         await seasonLeaderboardManager.setLeaderboardOptions(guildId, {
           enabled: enabled ?? undefined,
